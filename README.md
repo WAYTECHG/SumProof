@@ -204,7 +204,7 @@ Receipt training and inference need Linux for Qwen3.5's Triton kernels (WSL2 on 
 
 ```bash
 pip install -r requirements.txt                   # retrieval, vector stores, tests
-pytest -q                                         # 39 tests, no GPU or database needed
+pytest -q                                         # 40 tests, no GPU or database needed
 
 # Financial retrieval
 python -m sumproof.rag.download_financebench      # questions + 84 filings (~166 MB) -> 12,013 pages

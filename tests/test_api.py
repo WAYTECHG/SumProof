@@ -40,6 +40,14 @@ def test_rejects_non_images_and_unreadable_receipts():
         assert c.post("/read", files={"file": ("r.png", _png(), "image/png")}).status_code == 422
 
 
+def test_rejects_images_with_too_many_pixels(monkeypatch):
+    # Pillow refuses images over 2 x MAX_IMAGE_PIXELS; lower the limit so a tiny PNG trips it.
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    with _client(lambda img: None) as c:
+        r = c.post("/read", files={"file": ("big.png", _png(), "image/png")})  # 40 x 60 = 2,400 pixels
+    assert r.status_code == 413 and "too many pixels" in r.json()["detail"]
+
+
 def test_cors_allows_the_site_and_local_network_preflight():
     with _client(lambda img: None) as c:
         r = c.options(

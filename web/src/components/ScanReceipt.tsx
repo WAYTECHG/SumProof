@@ -43,6 +43,10 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  // The sample on screen. Opening one rewrites the URL to ?sample=N, which Next.js reports as a
+  // search-params change; without this the URL effect would open the same sample a second time
+  // and replace the reviewer's saved edit with the model's original reading.
+  const shownSample = useRef<number | null>(null);
   const byId = useMemo(() => new Map(samples.map((s) => [s.id, s])), [samples]);
   const picks = useMemo(() => {
     const ok = samples.filter((s) => !s.flagged).slice(0, 9);
@@ -67,6 +71,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     setError(null);
     setNotice(null);
     setSeconds(null);
+    shownSample.current = null;
     window.history.replaceState(null, "", "/");
   }, [current]);
 
@@ -74,6 +79,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     (id: number) => {
       const s = byId.get(id);
       if (!s) return;
+      shownSample.current = id;
       setCurrent({ kind: "sample", id, src: `/data/${s.image}` });
       setOriginal(cloneReceipt(s.pred));
       setReading(cloneReceipt(s.pred));
@@ -88,7 +94,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   // Open ?sample=N (links from the receipt inbox).
   useEffect(() => {
     const q = params.get("sample");
-    if (q !== null && /^\d+$/.test(q)) openSample(Number(q));
+    if (q !== null && /^\d+$/.test(q) && Number(q) !== shownSample.current) openSample(Number(q));
   }, [params, openSample]);
 
   // A saved edit from this browser replaces the stored reading of a sample.

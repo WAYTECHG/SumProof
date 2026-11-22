@@ -81,6 +81,8 @@ def create_app(reader: Reader | None = None) -> FastAPI:
             raise HTTPException(413, "The photo is larger than 10 MB.")
         try:
             image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+        except Image.DecompressionBombError:  # small file, huge pixel count (e.g. a 20,000 x 20,000 PNG)
+            raise HTTPException(413, "The photo has too many pixels. Please upload a normal camera photo.") from None
         except (UnidentifiedImageError, OSError):
             raise HTTPException(400, "This file could not be opened as an image.") from None
 
