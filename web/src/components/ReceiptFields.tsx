@@ -5,15 +5,12 @@ import {
   amountsEqual,
   describe,
   formatAmount,
-  parseAmount,
   SUMMARY_FIELDS,
   type Check,
   type Item,
   type Receipt,
   type SummaryField,
 } from "@/lib/consistency";
-
-/** Shared receipt form and rule list, used by the scan page (users) and the model view (evaluation). */
 
 export const FIELD_LABEL: Record<SummaryField, string> = {
   subtotal: "Subtotal",
@@ -25,91 +22,108 @@ export const FIELD_LABEL: Record<SummaryField, string> = {
   change: "Change",
   card: "Card charge",
 };
-const ITEM_COLS: { key: keyof Item; label: string; money: boolean }[] = [
-  { key: "name", label: "Item", money: false },
-  { key: "qty", label: "Qty", money: true },
-  { key: "unit_price", label: "Unit price", money: true },
-  { key: "amount", label: "Amount", money: true },
+
+const ITEM_COLS: { key: keyof Item; label: string; numeric: boolean }[] = [
+  { key: "name", label: "Item", numeric: false },
+  { key: "qty", label: "Qty", numeric: true },
+  { key: "unit_price", label: "Unit price", numeric: true },
+  { key: "amount", label: "Amount", numeric: true },
 ];
 
-export const cloneReceipt = (r: Receipt | null | undefined): Receipt =>
-  JSON.parse(JSON.stringify(r ?? { items: [] }));
-
-function norm(money: boolean, v: string | undefined): string {
-  if (!v) return "";
-  if (money) {
-    const p = parseAmount(v);
-    if (p !== null) return Math.abs(p).toFixed(2);
-  }
-  return v.replace(/\s+/g, " ").trim().toLowerCase();
+export function cloneReceipt(receipt: Receipt | null | undefined): Receipt {
+  const fallback: Receipt = { items: [] };
+  return JSON.parse(JSON.stringify(receipt ?? fallback)) as Receipt;
 }
 
-/**
- * Editable items table and summary fields. `update` applies a mutation to a copy of the receipt.
- * When `gold` is given and `compare` is on, cells that differ from the human label are marked.
- */
 export function ReceiptFields({
   value,
   update,
-  gold,
-  compare = false,
 }: {
   value: Receipt;
   update: (fn: (r: Receipt) => void) => void;
-  gold?: Receipt;
-  compare?: boolean;
 }) {
   const items = value.items ?? [];
-  const goldItems = gold?.items ?? [];
-  const marking = compare && !!gold;
+
+  const handleItemChange = (index: number, key: keyof Item, nextValue: string) => {
+    update((draft) => {
+      if (!draft.items) {
+        draft.items = [];
+      }
+      draft.items[index] = {
+        ...draft.items[index],
+        [key]: nextValue,
+      };
+    });
+  };
+
+  const handleRemoveItem = (index: number) => {
+    update((draft) => {
+      draft.items?.splice(index, 1);
+    });
+  };
+
+  const handleAddItem = () => {
+    update((draft) => {
+      if (!draft.items) {
+        draft.items = [];
+      }
+      draft.items.push({
+        name: "",
+        qty: "",
+        unit_price: "",
+        amount: "",
+      });
+    });
+  };
+
+  const handleSummaryChange = (field: SummaryField, nextValue: string) => {
+    update((draft) => {
+      if (nextValue.trim()) {
+        draft[field] = nextValue;
+      } else {
+        delete draft[field];
+      }
+    });
+  };
 
   return (
-    <>
-      <div className="relative overflow-x-auto rounded-xl border border-line bg-surface-solid">
-        <table className="w-full min-w-[520px] text-[13.5px]">
+    <div>
+      <div className="relative overflow-x-auto rounded-lg border border-line bg-surface">
+        <table className="w-full min-w-[460px] text-[14px]">
           <thead>
-            <tr className="border-b border-line text-left text-[12px] text-muted">
-              {ITEM_COLS.map((c) => (
+            <tr className="border-b border-line bg-sunken/50 text-left text-[12.5px] font-medium text-muted">
+              {ITEM_COLS.map((col) => (
                 <th
-                  key={c.key}
-                  className={`px-2.5 py-2 font-medium ${c.key === "name" ? "w-[42%]" : ""}`}
+                  key={col.key}
+                  className={`px-3 py-2 font-medium ${
+                    col.key === "name" ? "w-[44%]" : ""
+                  } ${col.numeric ? "text-right" : ""}`}
                 >
-                  {c.label}
+                  {col.label}
                 </th>
               ))}
               <th className="w-10 px-2 py-2">
-                <span className="sr-only">Remove</span>
+                <span className="sr-only">Remove line</span>
               </th>
             </tr>
           </thead>
           <tbody>
-            {items.map((it, i) => (
-              <tr key={i} className="border-b border-line last:border-0">
-                {ITEM_COLS.map((c) => {
-                  const v = it[c.key] ?? "";
-                  const g = goldItems[i]?.[c.key];
-                  const differs =
-                    marking && norm(c.money, v) !== norm(c.money, g);
+            {items.map((item, rowIndex) => (
+              <tr key={rowIndex} className="border-b border-line last:border-0">
+                {ITEM_COLS.map((col) => {
+                  const cellValue = item[col.key] ?? "";
                   return (
-                    <td key={c.key} className="px-1.5 py-1.5">
+                    <td key={col.key} className="px-1.5 py-1.5">
                       <input
-                        aria-label={`${c.label}, line ${i + 1}`}
-                        value={v}
-                        title={
-                          differs ? `Human label: ${g || "empty"}` : undefined
-                        }
+                        name={`item-${rowIndex}-${col.key}`}
+                        autoComplete="off"
+                        aria-label={`${col.label}, line ${rowIndex + 1}`}
+                        value={cellValue}
                         onChange={(e) =>
-                          update((r) => {
-                            (r.items ??= [])[i] = {
-                              ...r.items![i],
-                              [c.key]: e.target.value,
-                            };
-                          })
+                          handleItemChange(rowIndex, col.key, e.target.value)
                         }
-                        className={`tabular h-8 w-full rounded-md border bg-transparent px-2 text-[13.5px] text-ink focus:border-accent focus:outline-none ${
-                          differs
-                            ? "border-warn/60 bg-warn-soft/40"
-                            : "border-transparent hover:border-line"
+                        className={`tabular h-9 w-full rounded-md border border-transparent bg-transparent px-2 text-[14px] text-ink transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] hover:border-line focus:border-accent focus:bg-surface focus:outline-none ${
+                          col.numeric ? "text-right" : ""
                         }`}
                       />
                     </td>
@@ -118,11 +132,11 @@ export function ReceiptFields({
                 <td className="px-1 py-1.5 text-center">
                   <button
                     type="button"
-                    aria-label={`Remove line ${i + 1}`}
-                    onClick={() => update((r) => void r.items?.splice(i, 1))}
-                    className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-warn-soft hover:text-warn"
+                    aria-label={`Remove line ${rowIndex + 1}`}
+                    onClick={() => handleRemoveItem(rowIndex)}
+                    className="tactile grid h-8 w-8 place-items-center rounded-md text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-warn-soft hover:text-warn"
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={15} className="shrink-0" aria-hidden="true" />
                   </button>
                 </td>
               </tr>
@@ -131,121 +145,106 @@ export function ReceiptFields({
               <tr>
                 <td
                   colSpan={5}
-                  className="px-3 py-4 text-center text-[13px] text-muted"
+                  className="px-3 py-4 text-center text-[13.5px] text-muted"
                 >
-                  No items found. Add them with the button below.
+                  No line items listed. Add a line below.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
       <button
         type="button"
-        onClick={() =>
-          update(
-            (r) =>
-              void (r.items ??= []).push({
-                name: "",
-                qty: "",
-                unit_price: "",
-                amount: "",
-              }),
-          )
-        }
-        className="mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-medium text-accent hover:underline"
+        onClick={handleAddItem}
+        className="tactile mt-2.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13.5px] font-medium text-accent transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] hover:bg-accent-soft"
       >
-        <Plus size={15} /> Add line
+        <Plus size={15} className="shrink-0" aria-hidden="true" /> Add line item
       </button>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {SUMMARY_FIELDS.map((f) => {
-          const v = value[f] ?? "";
-          const g = gold?.[f];
-          const differs = marking && norm(true, v) !== norm(true, g);
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {SUMMARY_FIELDS.map((field) => {
+          const fieldValue = value[field] ?? "";
           return (
             <label
-              key={f}
-              htmlFor={`field-${f}`}
+              key={field}
+              htmlFor={`field-${field}`}
               className="flex min-w-0 flex-col gap-1"
             >
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-                {FIELD_LABEL[f]}
-                {differs && (
-                  <span
-                    className="text-warn"
-                    title={`Human label: ${g || "not printed"}`}
-                  >
-                    ● differs
-                  </span>
-                )}
+              <span className="text-[12.5px] font-medium text-muted">
+                {FIELD_LABEL[field]}
               </span>
               <input
-                id={`field-${f}`}
-                value={v}
-                onChange={(e) =>
-                  update((r) => {
-                    if (e.target.value.trim()) r[f] = e.target.value;
-                    else delete r[f];
-                  })
-                }
-                placeholder="not printed"
-                className={`tabular h-9 w-full rounded-lg border bg-surface-solid px-2.5 text-[13.5px] text-ink placeholder:text-muted/60 focus:border-accent focus:outline-none ${
-                  differs ? "border-warn/60" : "border-line"
-                }`}
+                id={`field-${field}`}
+                name={`summary-${field}`}
+                autoComplete="off"
+                value={fieldValue}
+                onChange={(e) => handleSummaryChange(field, e.target.value)}
+                placeholder="—"
+                className="tabular h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-[14px] text-ink placeholder:text-muted/65 transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] focus:border-accent focus:outline-none"
               />
             </label>
           );
         })}
       </div>
-    </>
+    </div>
   );
 }
 
-/** One row per accounting rule: what the receipt should say, and what it says. */
 export function CheckList({ checks }: { checks: Check[] }) {
   return (
     <ul className="flex flex-col gap-2">
-      {checks.map((c) => {
-        // The total rule also passes when tax is already inside the subtotal; show the form that matched.
-        const taxInside =
-          c.name === "summary_total" &&
-          c.passed &&
-          !amountsEqual(c.expected, c.found);
-        const expected = taxInside ? c.found : c.expected;
+      {checks.map((item) => {
+        const taxIncluded =
+          item.name === "summary_total" &&
+          item.passed &&
+          !amountsEqual(item.expected, item.found);
+        const expectedValue = taxIncluded ? item.found : item.expected;
+        const label = taxIncluded
+          ? "Subtotal − discount + service = total (tax included)"
+          : describe(item);
+
         return (
           <li
-            key={c.name}
-            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 ${
-              c.passed
-                ? "border-line bg-surface-solid"
-                : "border-warn/50 bg-warn-soft/50"
+            key={item.name}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2.5 transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] ${
+              item.passed
+                ? "border-line bg-surface"
+                : "border-warn-line bg-warn-soft"
             }`}
           >
             <span
-              className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${c.passed ? "bg-good-soft text-good" : "bg-warn text-white"}`}
+              className={`grid h-5 w-5 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] ${
+                item.passed
+                  ? "bg-good-soft text-good"
+                  : "bg-warn text-white"
+              }`}
+              aria-hidden="true"
             >
-              {c.passed ? (
-                <CheckIcon size={14} strokeWidth={3} />
+              {item.passed ? (
+                <CheckIcon size={13} strokeWidth={2.75} className="shrink-0" />
               ) : (
-                <X size={14} strokeWidth={3} />
+                <X size={13} strokeWidth={2.75} className="shrink-0" />
               )}
             </span>
+
             <span className="min-w-0 flex-1 text-[13.5px] font-medium text-ink">
-              {taxInside
-                ? "Subtotal − discount + service = total (tax already included)"
-                : describe(c)}
+              {label}
             </span>
+
             <span className="tabular text-[13px] text-muted">
               expected{" "}
               <span className="font-semibold text-ink">
-                {formatAmount(expected)}
+                {formatAmount(expectedValue)}
               </span>{" "}
               · found{" "}
               <span
-                className={`font-semibold ${c.passed ? "text-ink" : "text-warn"}`}
+                className={`font-semibold transition-[color] duration-150 ease-[var(--ease-out)] ${
+                  item.passed ? "text-ink" : "text-warn"
+                }`}
               >
-                {formatAmount(c.found)}
+                {formatAmount(item.found)}
               </span>
             </span>
           </li>

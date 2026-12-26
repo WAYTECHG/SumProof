@@ -1,171 +1,231 @@
 "use client";
 
-import {
-  BarChart3,
-  BookOpen,
-  Columns3,
-  FileSearch,
-  Github,
-  Inbox,
-  Menu,
-  Network,
-  ReceiptText,
-  ScanLine,
-  X,
-} from "lucide-react";
+import { Menu, Moon, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { QuickJump } from "./QuickJump";
+import { useEffect, useRef, useState } from "react";
 
-import { GITHUB_URL } from "@/lib/site";
-
-// The app: what an everyday user needs.
-const MAIN = [
-  { href: "/", label: "Scan receipt", icon: ScanLine },
-  { href: "/queue/", label: "Receipt inbox", icon: Inbox },
-  { href: "/search/", label: "Filing search", icon: FileSearch },
-];
-// How the models were built and measured, for technical readers.
-const WORKSPACE = [
-  { href: "/results/", label: "Model results", icon: BarChart3 },
-  { href: "/receipts/", label: "Before vs after", icon: ReceiptText },
-  { href: "/compare/", label: "Search methods", icon: Columns3 },
-  { href: "/architecture/", label: "Architecture", icon: Network },
-  { href: "/about/", label: "Data & licences", icon: BookOpen },
+const NAV_ITEMS = [
+  { href: "/", label: "Scan" },
+  { href: "/queue/", label: "Inbox" },
+  { href: "/search/", label: "Filings" },
 ];
 
-function isActive(path: string, href: string) {
-  if (href === "/") return path === "/";
+type Theme = "light" | "dark";
+const THEME_KEY = "sumproof-theme";
+
+function isActive(path: string, href: string): boolean {
+  if (href === "/") {
+    return path === "/";
+  }
   const root = href.split("/")[1];
   return path.startsWith(`/${root}`);
 }
 
-function Logo() {
-  return (
-    <Link href="/" className="flex items-center gap-3 px-2">
-      <span className="grid h-10 w-10 place-items-center rounded-full text-[17px] font-bold text-white ring-1 ring-white/35">Σ</span>
-      <span className="leading-tight">
-        <span className="block text-[18px] font-semibold text-white">SumProof</span>
-        <span className="block text-[12.5px] text-nav-muted">Receipt AI · filing search</span>
-      </span>
-    </Link>
-  );
-}
-
-function NavList({ items, path, onNavigate }: { items: typeof MAIN; path: string; onNavigate?: () => void }) {
-  return (
-    <ul className="flex flex-col gap-1">
-      {items.map(({ href, label, icon: Icon }) => {
-        const active = isActive(path, href);
-        return (
-          <li key={href}>
-            <Link
-              href={href}
-              onClick={onNavigate}
-              aria-current={active ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-[14.5px] transition-colors ${
-                active ? "bg-white/10 font-semibold text-white ring-1 ring-white/15" : "text-nav-ink hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              <Icon size={18} strokeWidth={1.8} className={active ? "text-white" : "text-nav-muted"} />
-              {label}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Sidebar({ path, onNavigate }: { path: string; onNavigate?: () => void }) {
-  return (
-    <div className="flex min-h-full flex-col gap-5 px-4 py-5">
-      <Logo />
-      <nav aria-label="App" className="flex flex-col gap-2 border-t border-white/10 pt-5">
-        <p className="px-3 text-[11.5px] font-medium tracking-[0.1em] text-nav-muted uppercase">App</p>
-        <NavList items={MAIN} path={path} onNavigate={onNavigate} />
-      </nav>
-      <nav aria-label="Model results" className="flex flex-col gap-2 border-t border-white/10 pt-5">
-        <p className="px-3 text-[11.5px] font-medium tracking-[0.1em] text-nav-muted uppercase">Under the hood</p>
-        <NavList items={WORKSPACE} path={path} onNavigate={onNavigate} />
-        <a
-          href={GITHUB_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-3 rounded-lg px-3 py-2 text-[14.5px] text-nav-ink hover:bg-white/5 hover:text-white"
-        >
-          <Github size={18} strokeWidth={1.8} className="text-nav-muted" />
-          Source code
-        </a>
-      </nav>
-      <div className="mt-auto rounded-xl bg-white/5 p-4 ring-1 ring-white/10">
-        <p className="text-[13.5px] font-semibold text-white">Online demo</p>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-nav-muted">
-          Sample receipts show real model outputs. Reading your own photos needs the reader running on a GPU.
-        </p>
-        <p className="mt-2.5 text-[12.5px] font-semibold text-white">$0 · open models</p>
-      </div>
-    </div>
-  );
-}
-
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname() || "/";
-  const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [path]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [theme, setTheme] = useState<Theme>("light");
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [path]);
+
+  useEffect(() => {
+    const current = document.documentElement.getAttribute("data-theme");
+    if (current === "dark" || current === "light") {
+      setTheme(current);
+    }
+  }, []);
+
+  useEffect(() => {
+    const updateScrollState = () => {
+      const next = window.scrollY > 6;
+      setScrolled((prev) => (prev === next ? prev : next));
+    };
+
+    updateScrollState();
+    window.addEventListener("scroll", updateScrollState, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", updateScrollState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const applyTheme = (next: Theme) => {
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+  };
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="hidden w-[248px] shrink-0 bg-nav lg:block">
-        <div className="sticky top-0 h-screen overflow-y-auto">
-          <Sidebar path={path} />
-        </div>
-      </aside>
+    <div className="flex min-h-screen flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-accent-fill focus:px-3.5 focus:py-2 focus:text-[14px] focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
 
-      {open && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
-          <button className="absolute inset-0 bg-black/40" aria-label="Close navigation" onClick={() => setOpen(false)} />
-          <div className="relative h-full w-[272px] overflow-y-auto bg-nav">
-            <button
-              onClick={() => setOpen(false)}
-              aria-label="Close navigation"
-              className="absolute top-6 right-3 grid h-9 w-9 place-items-center rounded-full text-nav-muted hover:text-white"
-            >
-              <X size={18} />
-            </button>
-            <Sidebar path={path} onNavigate={() => setOpen(false)} />
-          </div>
-        </div>
-      )}
+      <header className="sticky top-0 z-40">
+        <div
+          aria-hidden="true"
+          data-scrolled={scrolled || menuOpen ? "true" : "false"}
+          className="glass-chrome glass-header-surface pointer-events-none absolute inset-0 -z-10"
+        />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 px-4 pt-5 sm:px-8">
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            aria-label="Open navigation"
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-surface-solid text-ink lg:hidden"
+        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6 lg:px-8">
+          <Link
+            href="/"
+            className="tactile shrink-0 rounded-md text-[18px] font-semibold tracking-[-0.015em] text-ink transition-[transform,color] duration-150 hover:text-accent"
           >
-            <Menu size={18} />
-          </button>
-          <QuickJump />
-          <div className="ml-auto flex items-center gap-4">
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Source code on GitHub"
-              className="grid h-10 w-10 place-items-center rounded-lg border border-line bg-surface-solid text-ink hover:border-accent hover:text-accent"
+            SumProof
+          </Link>
+
+          <nav
+            aria-label="Primary"
+            className="hidden items-center gap-6 md:ml-4 md:flex"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = isActive(path, item.href);
+              const linkCls = active
+                ? "font-semibold text-accent underline decoration-2 underline-offset-[6px]"
+                : "font-[500] text-muted hover:text-ink";
+
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`tactile rounded-md py-1 text-[16px] leading-snug transition-[transform,color] duration-150 ${linkCls}`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2.5">
+            <div
+              role="group"
+              aria-label="Color mode"
+              className="inline-flex shrink-0 items-center rounded-lg border border-line bg-sunken/85 p-0.5"
             >
-              <Github size={18} />
-            </a>
+              <button
+                type="button"
+                onClick={() => applyTheme("light")}
+                aria-pressed={theme === "light"}
+                aria-label="Light mode"
+                className={`tactile inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-[transform,background-color,color] duration-150 ${
+                  theme === "light"
+                    ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(18,28,45,0.1)]"
+                    : "font-medium text-muted hover:text-ink"
+                }`}
+              >
+                <Sun size={14} className="shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Light</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyTheme("dark")}
+                aria-pressed={theme === "dark"}
+                aria-label="Dark mode"
+                className={`tactile inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-[transform,background-color,color] duration-150 ${
+                  theme === "dark"
+                    ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(0,0,0,0.28)]"
+                    : "font-medium text-muted hover:text-ink"
+                }`}
+              >
+                <Moon size={14} className="shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Dark</span>
+              </button>
+            </div>
+
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav-drawer"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              className="tactile grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink transition-[transform,background-color,border-color] duration-150 hover:border-line-strong md:hidden"
+            >
+              {menuOpen ? (
+                <X size={18} aria-hidden="true" />
+              ) : (
+                <Menu size={18} aria-hidden="true" />
+              )}
+            </button>
           </div>
-        </header>
-        <main className="min-w-0 flex-1 px-4 pt-6 pb-10 sm:px-8">
-          <div className="mx-auto max-w-[1280px]">{children}</div>
-        </main>
-      </div>
+        </div>
+      </header>
+
+      <div
+        aria-hidden="true"
+        data-open={menuOpen ? "true" : "false"}
+        onClick={() => setMenuOpen(false)}
+        className="glass-drawer-backdrop fixed inset-0 z-30 md:hidden"
+      />
+
+      <nav
+        id="mobile-nav-drawer"
+        aria-label="Mobile navigation"
+        aria-hidden={!menuOpen}
+        data-open={menuOpen ? "true" : "false"}
+        className="glass-chrome glass-drawer fixed top-[72px] right-4 left-4 z-40 rounded-2xl p-2.5 md:hidden"
+      >
+        <ul className="flex flex-col gap-1">
+          {NAV_ITEMS.map((item) => {
+            const active = isActive(path, item.href);
+            const itemCls = active
+              ? "bg-accent-soft font-semibold text-accent"
+              : "font-medium text-ink hover:bg-sunken/80";
+
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  tabIndex={menuOpen ? undefined : -1}
+                  onClick={() => setMenuOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={`tactile block rounded-xl px-3.5 py-2.5 text-[16px] transition-[transform,background-color,color] duration-150 ${itemCls}`}
+                >
+                  {item.label}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8"
+      >
+        <div className="mx-auto max-w-[1400px]">{children}</div>
+      </main>
     </div>
   );
 }
