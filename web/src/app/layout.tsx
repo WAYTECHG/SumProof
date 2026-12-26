@@ -1,21 +1,32 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, Inter } from "next/font/google";
+import { IBM_Plex_Mono } from "next/font/google";
 import { Shell } from "@/components/Shell";
+import "./font.css";
 import "./globals.css";
 
-const inter = Inter({ variable: "--font-inter", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
-const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500"] });
+const plexMono = IBM_Plex_Mono({
+  variable: "--font-plex-mono",
+  subsets: ["latin"],
+  weight: ["400", "500"],
+});
 
 export const metadata: Metadata = {
-  title: "SumProof",
+  title: "SumProof — Receipt Verification & Filing Search",
   description:
-    "Receipt AI that checks the numbers add up, and evidence search over 12,013 pages of real SEC filings. Explorer for the real evaluation results.",
+    "Scan receipts, verify line-item arithmetic automatically, and search cited answers across SEC filings.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("sumproof-theme");if(t==="dark"||t==="light"){document.documentElement.setAttribute("data-theme",t);}else{document.documentElement.setAttribute("data-theme","light");}}catch(e){}})();`;
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body className={`${inter.variable} ${plexMono.variable}`}>
+    <html lang="en" data-theme="light" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className={plexMono.variable}>
         <Shell>{children}</Shell>
       </body>
     </html>
