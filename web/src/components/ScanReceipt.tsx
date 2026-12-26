@@ -44,6 +44,29 @@ type Notice = {
 };
 
 const DEFAULT_SAMPLE_ID = 14;
+const SAFE_SAMPLE_SRC = /^\/data\/receipts\/\d+\.webp$/;
+const ALLOWED_IMAGE_TYPES: Record<string, string> = {
+  "image/jpeg": "image/jpeg",
+  "image/png": "image/png",
+  "image/webp": "image/webp",
+};
+
+function safeImageSrc(src: string): string {
+  if (SAFE_SAMPLE_SRC.test(src)) {
+    return src;
+  }
+  if (src.startsWith("blob:")) {
+    try {
+      const parsed = new URL(src);
+      if (parsed.protocol === "blob:") {
+        return parsed.href;
+      }
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
 
 /** Only contact a live reader when an explicit upload endpoint is configured. */
 function apiBase(): string | null {
@@ -198,7 +221,8 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   const upload = async (file: File) => {
     const base = apiBase();
     if (!base || live !== "on") return;
-    if (!file.type.startsWith("image/")) {
+    const safeMime = ALLOWED_IMAGE_TYPES[file.type];
+    if (!safeMime) {
       setError("Choose a JPG, PNG, or WebP receipt photo.");
       return;
     }
@@ -211,7 +235,10 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     }
     shownSample.current = null;
     hydratedSavedFor.current = null;
-    setCurrent({ kind: "upload", name: file.name, src: URL.createObjectURL(file) });
+    const buffer = await file.arrayBuffer();
+    const previewBlob = new Blob([buffer], { type: safeMime });
+    const previewUrl = URL.createObjectURL(previewBlob);
+    setCurrent({ kind: "upload", name: file.name, src: previewUrl });
     setReading(null);
     setError(null);
     setNotice(null);
@@ -602,7 +629,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
                     }`}
                   >
                     <img
-                      src={current.src}
+                      src={safeImageSrc(current.src)}
                       alt={
                         current.kind === "sample"
                           ? `Sample receipt ${current.id}`
