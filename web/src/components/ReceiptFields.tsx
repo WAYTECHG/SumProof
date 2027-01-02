@@ -1,11 +1,12 @@
 "use client";
 
 import { Check as CheckIcon, Plus, Trash2, X } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
   amountsEqual,
   describe,
   formatAmount,
+  parseAmount,
   SUMMARY_FIELDS,
   type Check,
   type Item,
@@ -46,7 +47,10 @@ export function cloneReceipt(receipt: Receipt | null | undefined): Receipt {
   return copy;
 }
 
-export function receiptsEqual(a: Receipt | null | undefined, b: Receipt | null | undefined): boolean {
+export function receiptsEqual(
+  a: Receipt | null | undefined,
+  b: Receipt | null | undefined,
+): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   for (const field of SUMMARY_FIELDS) {
@@ -74,6 +78,12 @@ export function receiptsEqual(a: Receipt | null | undefined, b: Receipt | null |
   return true;
 }
 
+function isInvalidAmount(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return parseAmount(trimmed) === null;
+}
+
 export function ReceiptFields({
   value,
   update,
@@ -84,6 +94,7 @@ export function ReceiptFields({
   const items = value.items ?? [];
   const nextKeyRef = useRef(1);
   const rowKeysRef = useRef<number[]>([]);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   while (rowKeysRef.current.length < items.length) {
     rowKeysRef.current.push(nextKeyRef.current++);
@@ -91,6 +102,10 @@ export function ReceiptFields({
   if (rowKeysRef.current.length > items.length) {
     rowKeysRef.current.length = items.length;
   }
+
+  const markTouched = (fieldKey: string) => {
+    setTouched((prev) => (prev[fieldKey] ? prev : { ...prev, [fieldKey]: true }));
+  };
 
   const handleItemChange = (index: number, key: keyof Item, nextValue: string) => {
     update((draft) => {
@@ -137,106 +152,144 @@ export function ReceiptFields({
   };
 
   return (
-    <div>
-      <div className="relative overflow-x-auto rounded-lg border border-line bg-surface">
-        <table className="w-full min-w-[460px] text-[14px]">
-          <thead>
-            <tr className="border-b border-line bg-sunken/50 text-left text-[12.5px] font-medium text-muted">
-              {ITEM_COLS.map((col) => (
-                <th
-                  key={col.key}
-                  className={`px-3 py-2 font-medium ${
-                    col.key === "name" ? "w-[44%]" : ""
-                  } ${col.numeric ? "text-right" : ""}`}
-                >
-                  {col.label}
-                </th>
-              ))}
-              <th className="w-10 px-2 py-2">
-                <span className="sr-only">Remove line</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item, rowIndex) => (
-              <tr key={rowKeysRef.current[rowIndex]} className="border-b border-line last:border-0">
-                {ITEM_COLS.map((col) => {
-                  const cellValue = item[col.key] ?? "";
-                  return (
-                    <td key={col.key} className="px-1.5 py-1.5">
-                      <input
-                        name={`item-${rowIndex}-${col.key}`}
-                        autoComplete="off"
-                        aria-label={`${col.label}, line ${rowIndex + 1}`}
-                        value={cellValue}
-                        onChange={(e) =>
-                          handleItemChange(rowIndex, col.key, e.target.value)
-                        }
-                        className={`tabular h-9 w-full rounded-md border border-transparent bg-transparent px-2 text-[14px] text-ink transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] hover:border-line focus:border-accent focus:bg-surface focus:outline-none ${
-                          col.numeric ? "text-right" : ""
-                        }`}
-                      />
-                    </td>
-                  );
-                })}
-                <td className="px-1 py-1.5 text-center">
-                  <button
-                    type="button"
-                    aria-label={`Remove line ${rowIndex + 1}`}
-                    onClick={() => handleRemoveItem(rowIndex)}
-                    className="tactile grid h-8 w-8 place-items-center rounded-md text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-warn-soft hover:text-warn"
+    <div className="flex flex-col gap-5">
+      {/* Inner grouping panel: Line items */}
+      <div className="rounded-2xl border border-line bg-sunken/45 p-3.5 sm:p-4">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-muted">Line items</h3>
+          <button
+            type="button"
+            onClick={handleAddItem}
+            className="tactile inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[13px] font-semibold text-accent hover:bg-accent-soft"
+          >
+            <Plus size={14} className="shrink-0" aria-hidden="true" />
+            <span>Add line</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface/90">
+          <table className="w-full min-w-[440px] text-[13.5px]">
+            <thead>
+              <tr className="border-b border-line bg-sunken/50 text-left text-[12px] font-medium text-muted">
+                {ITEM_COLS.map((col) => (
+                  <th
+                    key={col.key}
+                    className={`px-3 py-2 font-medium ${
+                      col.key === "name" ? "w-[44%]" : ""
+                    } ${col.numeric ? "text-right" : ""}`}
                   >
-                    <Trash2 size={15} className="shrink-0" aria-hidden="true" />
-                  </button>
-                </td>
+                    {col.label}
+                  </th>
+                ))}
+                <th className="w-10 px-2 py-2">
+                  <span className="sr-only">Remove line</span>
+                </th>
               </tr>
-            ))}
-            {items.length === 0 && (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-3 py-4 text-center text-[13.5px] text-muted"
-                >
-                  No line items listed. Add a line below.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((item, rowIndex) => {
+                const rowKey = rowKeysRef.current[rowIndex];
+                return (
+                  <tr key={rowKey} className="border-b border-line last:border-0">
+                    {ITEM_COLS.map((col) => {
+                      const cellValue = item[col.key] ?? "";
+                      const touchId = `item-${rowKey}-${col.key}`;
+                      const invalid =
+                        col.numeric && touched[touchId] && isInvalidAmount(cellValue);
+
+                      return (
+                        <td key={col.key} className="px-1.5 py-1.5">
+                          <input
+                            name={`item-${rowIndex}-${col.key}`}
+                            autoComplete="off"
+                            aria-label={`${col.label}, line ${rowIndex + 1}`}
+                            aria-invalid={invalid || undefined}
+                            value={cellValue}
+                            onChange={(e) =>
+                              handleItemChange(rowIndex, col.key, e.target.value)
+                            }
+                            onBlur={() => markTouched(touchId)}
+                            className={`tabular h-9 w-full rounded-lg border px-2 text-[13.5px] text-ink transition-[border-color,background-color] duration-150 focus:bg-surface focus:outline-none ${
+                              invalid
+                                ? "border-warn bg-warn-soft/50"
+                                : "border-transparent bg-transparent hover:border-line focus:border-accent"
+                            } ${col.numeric ? "text-right" : ""}`}
+                          />
+                        </td>
+                      );
+                    })}
+                    <td className="px-1 py-1.5 text-center">
+                      <button
+                        type="button"
+                        aria-label={`Remove line ${rowIndex + 1}`}
+                        onClick={() => handleRemoveItem(rowIndex)}
+                        className="tactile grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-muted hover:bg-warn-soft hover:text-warn"
+                      >
+                        <Trash2 size={14} className="shrink-0" aria-hidden="true" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {items.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-3 py-5 text-center text-[13.5px] text-muted"
+                  >
+                    No line items listed.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <button
-        type="button"
-        onClick={handleAddItem}
-        className="tactile mt-2.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13.5px] font-medium text-accent transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] hover:bg-accent-soft"
-      >
-        <Plus size={15} className="shrink-0" aria-hidden="true" /> Add line item
-      </button>
+      {/* Inner grouping panel: Totals & payment */}
+      <div className="rounded-2xl border border-line bg-sunken/45 p-3.5 sm:p-4">
+        <h3 className="mb-3 text-[13px] font-semibold text-muted">
+          Totals &amp; payment
+        </h3>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {SUMMARY_FIELDS.map((field) => {
+            const fieldValue = value[field] ?? "";
+            const touchId = `summary-${field}`;
+            const invalid = touched[touchId] && isInvalidAmount(fieldValue);
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {SUMMARY_FIELDS.map((field) => {
-          const fieldValue = value[field] ?? "";
-          return (
-            <label
-              key={field}
-              htmlFor={`field-${field}`}
-              className="flex min-w-0 flex-col gap-1"
-            >
-              <span className="text-[12.5px] font-medium text-muted">
-                {FIELD_LABEL[field]}
-              </span>
-              <input
-                id={`field-${field}`}
-                name={`summary-${field}`}
-                autoComplete="off"
-                value={fieldValue}
-                onChange={(e) => handleSummaryChange(field, e.target.value)}
-                placeholder="—"
-                className="tabular h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-[14px] text-ink placeholder:text-muted/65 transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] focus:border-accent focus:outline-none"
-              />
-            </label>
-          );
-        })}
+            return (
+              <label
+                key={field}
+                htmlFor={`field-${field}`}
+                className="flex min-w-0 flex-col gap-1.5"
+              >
+                <span className="text-[12px] font-medium text-muted">
+                  {FIELD_LABEL[field]}
+                </span>
+                <input
+                  id={`field-${field}`}
+                  name={`summary-${field}`}
+                  autoComplete="off"
+                  aria-invalid={invalid || undefined}
+                  value={fieldValue}
+                  onChange={(e) => handleSummaryChange(field, e.target.value)}
+                  onBlur={() => markTouched(touchId)}
+                  placeholder="—"
+                  className={`tabular h-10 w-full rounded-xl border bg-surface/95 px-3 text-[13.5px] text-ink placeholder:text-muted/60 transition-[border-color,background-color] duration-150 focus:outline-none ${
+                    invalid
+                      ? "border-warn bg-warn-soft/50"
+                      : "border-line focus:border-accent"
+                  }`}
+                />
+                {invalid && (
+                  <span className="text-[11.5px] font-medium text-warn">
+                    Enter a numeric amount
+                  </span>
+                )}
+              </label>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -258,24 +311,22 @@ export function CheckList({ checks }: { checks: Check[] }) {
         return (
           <li
             key={item.name}
-            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2.5 transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] ${
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3.5 py-2.5 transition-[background-color,border-color] duration-150 ${
               item.passed
-                ? "border-line bg-surface"
+                ? "border-line bg-surface/80"
                 : "border-warn-line bg-warn-soft"
             }`}
           >
             <span
-              className={`grid h-5 w-5 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] ${
-                item.passed
-                  ? "bg-good-soft text-good"
-                  : "bg-warn text-white"
+              className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${
+                item.passed ? "bg-good-soft text-good" : "bg-warn text-white"
               }`}
               aria-hidden="true"
             >
               {item.passed ? (
-                <CheckIcon size={13} strokeWidth={2.75} className="shrink-0" />
+                <CheckIcon size={12} strokeWidth={2.75} className="shrink-0" />
               ) : (
-                <X size={13} strokeWidth={2.75} className="shrink-0" />
+                <X size={12} strokeWidth={2.75} className="shrink-0" />
               )}
             </span>
 
@@ -283,14 +334,14 @@ export function CheckList({ checks }: { checks: Check[] }) {
               {label}
             </span>
 
-            <span className="tabular text-[13px] text-muted">
+            <span className="tabular text-[12.5px] text-muted">
               expected{" "}
               <span className="font-semibold text-ink">
                 {formatAmount(expectedValue)}
               </span>{" "}
               · found{" "}
               <span
-                className={`font-semibold transition-[color] duration-150 ease-[var(--ease-out)] ${
+                className={`font-semibold ${
                   item.passed ? "text-ink" : "text-warn"
                 }`}
               >

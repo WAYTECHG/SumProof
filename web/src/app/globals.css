@@ -1,126 +1,144 @@
 @import "tailwindcss";
 
-/* SumProof 3-primary-color system (60-30-10) in both Light (default) and Dark modes.
-   Light mode 3 primary colors:
-     1. Crisp Paper (#f6f7fa canvas / #ffffff surface)
-     2. Deep Navy Ink (#121c2d text / #3b475c secondary)
-     3. Commercial Cobalt (#1d4ed8 primary actions & active indicators)
-
-   Dark mode 3 primary colors (high contrast, never muddy):
-     1. Midnight Obsidian (#0d1117 canvas / #151c26 surface)
-     2. Crisp Chalk (#f2f5f9 text / #b4c0d0 secondary)
-     3. Luminous Cobalt (#2563eb primary actions / #73adff links & active indicators) */
 :root {
   color-scheme: light;
-  --bg: #f6f7fa;
+  --bg-canvas: linear-gradient(135deg, #f3f7fc 0%, #e4effa 48%, #d7e8f9 78%, #eff5fc 100%);
+  --bg: #eef4fb;
   --surface: #ffffff;
-  --sunken: #eceff5;
-  --ink: #121c2d;
-  --muted: #3b475c;
-  --line: #d8dee9;
-  --line-strong: #b8c2d4;
+  --surface-card: rgba(255, 255, 255, 0.88);
+  --sunken: rgba(235, 242, 250, 0.82);
+  --ink: #0f172a;
+  --muted: #42526b;
+  --line: rgba(15, 23, 42, 0.09);
+  --line-strong: rgba(15, 23, 42, 0.18);
   --accent: #1d4ed8;
   --accent-deep: #163eb0;
   --accent-link: #1d4ed8;
-  --accent-soft: #eaf0ff;
+  --accent-soft: rgba(29, 78, 216, 0.1);
   --accent-ink: #ffffff;
-  --good: #137333;
-  --good-soft: #e9f6ee;
-  --good-line: #b4dfc3;
+  --good: #0f7641;
+  --good-soft: rgba(15, 118, 65, 0.11);
+  --good-line: rgba(15, 118, 65, 0.24);
   --warn: #c02a1d;
-  --warn-soft: #fdeeee;
-  --warn-line: #f2beb9;
+  --warn-soft: rgba(192, 42, 29, 0.1);
+  --warn-line: rgba(192, 42, 29, 0.24);
+  --amber: #b45309;
+  --amber-soft: rgba(180, 83, 9, 0.11);
   --mark-bg: #fde68a;
-  --mark-ink: #121c2d;
-  --shadow-pop: 0 8px 24px rgba(18, 28, 45, 0.1);
+  --mark-ink: #0f172a;
 
-  /* Custom motion curves (never weak CSS defaults, never ease-in for entrances/exits) */
+  /* Wave plating */
+  --wave-dot: rgba(30, 64, 124, 0.2);
+  --wave-line: rgba(29, 78, 216, 0.22);
+
+  /* Motion curves */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* Translucent glass tokens tuned to Crisp Paper + Deep Navy Ink */
-  --glass-chrome-bg: rgba(255, 255, 255, 0.76);
-  --glass-chrome-border: rgba(216, 222, 233, 0.78);
-  --glass-chrome-specular: rgba(255, 255, 255, 0.88);
-  --glass-chrome-shadow:
-    0 8px 26px rgba(18, 28, 45, 0.07),
-    0 1px 0 rgba(18, 28, 45, 0.04);
+  /* Adaptive Liquid Glass dock (Light) */
+  --dock-bg: rgba(255, 255, 255, 0.78);
+  --dock-border: rgba(15, 23, 42, 0.1);
+  --dock-shadow:
+    0 12px 34px rgba(15, 23, 42, 0.09),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dock-lens-bg: rgba(255, 255, 255, 0.96);
+  --dock-lens-border: rgba(15, 23, 42, 0.08);
+  --dock-lens-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.09),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0.5px rgba(255, 255, 255, 1);
 
-  --glass-popover-bg: rgba(255, 255, 255, 0.88);
-  --glass-popover-border: rgba(184, 194, 212, 0.68);
-  --glass-popover-specular: rgba(255, 255, 255, 0.94);
-  --glass-popover-shadow:
-    0 16px 40px rgba(18, 28, 45, 0.14),
-    0 2px 8px rgba(18, 28, 45, 0.06);
+  /* Subtle inline pill switcher (inside Bento cards) */
+  --subtle-shell-bg: rgba(226, 235, 246, 0.72);
+  --subtle-shell-border: rgba(15, 23, 42, 0.08);
+  --subtle-lens-bg: rgba(255, 255, 255, 0.96);
+  --subtle-lens-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 
-  --glass-panel-bg: rgba(255, 255, 255, 0.84);
-  --glass-panel-border: rgba(216, 222, 233, 0.9);
-  --glass-panel-specular: rgba(255, 255, 255, 0.94);
-  --glass-panel-shadow:
-    0 4px 18px rgba(18, 28, 45, 0.045),
-    0 1px 2px rgba(18, 28, 45, 0.03);
+  /* Frosted Bento cards */
+  --card-border: rgba(15, 23, 42, 0.08);
+  --card-specular: rgba(255, 255, 255, 0.92);
+  --card-shadow:
+    0 10px 30px rgba(15, 23, 42, 0.055),
+    0 1px 3px rgba(15, 23, 42, 0.035);
 
-  --glass-edge-fade: linear-gradient(
-    to bottom,
-    rgba(246, 247, 250, 0.85),
-    rgba(246, 247, 250, 0)
-  );
-  --scrim-bg: rgba(18, 28, 45, 0.24);
+  /* Popovers & floating corner controls */
+  --popover-bg: rgba(255, 255, 255, 0.9);
+  --popover-border: rgba(15, 23, 42, 0.11);
+  --popover-shadow:
+    0 18px 44px rgba(15, 23, 42, 0.14),
+    0 3px 10px rgba(15, 23, 42, 0.06);
+  --scrim-bg: rgba(15, 23, 42, 0.28);
 }
 
 html[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1117;
-  --surface: #151c26;
-  --sunken: #1d2635;
-  --ink: #f2f5f9;
-  --muted: #b4c0d0;
-  --line: #2a3547;
-  --line-strong: #3e4d66;
-  --accent: #2563eb;
-  --accent-deep: #3b82f6;
-  --accent-link: #73adff;
-  --accent-soft: #172744;
+  --bg-canvas: linear-gradient(135deg, #0b0f16 0%, #101826 48%, #162337 78%, #0c1018 100%);
+  --bg: #0c1119;
+  --surface: #141a24;
+  --surface-card: rgba(20, 26, 36, 0.84);
+  --sunken: rgba(28, 37, 52, 0.78);
+  --ink: #f2f6fb;
+  --muted: #a9b8ce;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --accent: #3b82f6;
+  --accent-deep: #2563eb;
+  --accent-link: #7cb6ff;
+  --accent-soft: rgba(59, 130, 246, 0.18);
   --accent-ink: #ffffff;
   --good: #4ade80;
-  --good-soft: #102a1d;
-  --good-line: #21573a;
+  --good-soft: rgba(74, 222, 128, 0.14);
+  --good-line: rgba(74, 222, 128, 0.3);
   --warn: #ff7b72;
-  --warn-soft: #311719;
-  --warn-line: #732f33;
+  --warn-soft: rgba(255, 123, 114, 0.15);
+  --warn-line: rgba(255, 123, 114, 0.32);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.15);
   --mark-bg: #453510;
   --mark-ink: #fde68a;
-  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.45);
 
-  /* Translucent glass tokens tuned to Midnight Obsidian + Crisp Chalk */
-  --glass-chrome-bg: rgba(13, 17, 23, 0.78);
-  --glass-chrome-border: rgba(255, 255, 255, 0.1);
-  --glass-chrome-specular: rgba(255, 255, 255, 0.13);
-  --glass-chrome-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.44),
-    0 1px 0 rgba(255, 255, 255, 0.05);
+  /* Wave plating (luminous ice-blue/silver) */
+  --wave-dot: rgba(186, 218, 255, 0.22);
+  --wave-line: rgba(147, 197, 253, 0.26);
 
-  --glass-popover-bg: rgba(21, 28, 38, 0.88);
-  --glass-popover-border: rgba(255, 255, 255, 0.14);
-  --glass-popover-specular: rgba(255, 255, 255, 0.16);
-  --glass-popover-shadow:
-    0 18px 44px rgba(0, 0, 0, 0.56),
-    0 2px 8px rgba(0, 0, 0, 0.34);
+  /* Adaptive Liquid Glass dock (Dark smoked glass + translucent white optical lens) */
+  --dock-bg: rgba(14, 17, 22, 0.78);
+  --dock-border: rgba(255, 255, 255, 0.12);
+  --dock-shadow:
+    0 14px 38px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --dock-lens-bg: rgba(255, 255, 255, 0.15);
+  --dock-lens-border: rgba(255, 255, 255, 0.18);
+  --dock-lens-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45);
 
-  --glass-panel-bg: rgba(21, 28, 38, 0.84);
-  --glass-panel-border: rgba(62, 77, 102, 0.56);
-  --glass-panel-specular: rgba(255, 255, 255, 0.1);
-  --glass-panel-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.28),
-    0 1px 2px rgba(0, 0, 0, 0.22);
+  /* Subtle inline pill switcher (inside Bento cards) */
+  --subtle-shell-bg: rgba(255, 255, 255, 0.06);
+  --subtle-shell-border: rgba(255, 255, 255, 0.1);
+  --subtle-lens-bg: rgba(255, 255, 255, 0.14);
+  --subtle-lens-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.32);
 
-  --glass-edge-fade: linear-gradient(
-    to bottom,
-    rgba(13, 17, 23, 0.86),
-    rgba(13, 17, 23, 0)
-  );
-  --scrim-bg: rgba(0, 0, 0, 0.52);
+  /* Frosted Bento cards */
+  --card-border: rgba(255, 255, 255, 0.09);
+  --card-specular: rgba(255, 255, 255, 0.08);
+  --card-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.22);
+
+  /* Popovers & floating corner controls */
+  --popover-bg: rgba(18, 24, 34, 0.9);
+  --popover-border: rgba(255, 255, 255, 0.14);
+  --popover-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.58),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+  --scrim-bg: rgba(0, 0, 0, 0.56);
 }
 
 @theme inline {
@@ -141,12 +159,24 @@ html[data-theme="dark"] {
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-warn-line: var(--warn-line);
-  --font-sans: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-geist), system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+html {
+  font-size: 16px;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 768px) {
+  html {
+    font-size: 17.5px;
+  }
 }
 
 html,
 body {
+  min-height: 100%;
   background: var(--bg);
   color: var(--ink);
 }
@@ -157,10 +187,31 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.dotted-wave-canvas {
+  background: var(--bg-canvas);
+}
+
+@keyframes wave-drift {
+  0% {
+    transform: translate3d(-4%, -4%, 0);
+  }
+  50% {
+    transform: translate3d(-1.5%, -6%, 0);
+  }
+  100% {
+    transform: translate3d(-4%, -4%, 0);
+  }
+}
+
+.dotted-wave-svg {
+  animation: wave-drift 28s ease-in-out infinite;
+  will-change: transform;
+}
+
 .ts-title {
-  font-family: "Figtree", system-ui, sans-serif;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-family: var(--font-sans);
+  font-weight: 640;
+  letter-spacing: -0.025em;
   line-height: 1.12;
   text-wrap: balance;
 }
@@ -169,97 +220,167 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes glass-popover-in {
+@keyframes letter-reveal {
   from {
     opacity: 0;
-    transform: scale(0.97);
+    filter: blur(6px);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    filter: blur(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-@keyframes glass-fade-in {
+.kinetic-letter {
+  animation: letter-reveal 440ms var(--ease-out) backwards;
+}
+
+@keyframes page-enter-right {
   from {
     opacity: 0;
+    transform: translate3d(42px, 0, 0);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes page-enter-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-42px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.page-transition-right {
+  animation: page-enter-right 340ms var(--ease-out) backwards;
+}
+
+.page-transition-left {
+  animation: page-enter-left 340ms var(--ease-out) backwards;
+}
+
+@keyframes glass-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toast-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @layer components {
-  /* Floating frosted glass for sticky header, floating overlays, and drawers */
-  .glass-chrome {
-    background: var(--glass-chrome-bg);
-    -webkit-backdrop-filter: blur(16px) saturate(170%);
-    backdrop-filter: blur(16px) saturate(170%);
-    border: 1px solid var(--glass-chrome-border);
+  /* Standalone Floating Liquid Glass Dock */
+  .liquid-dock-shell {
+    background: var(--dock-bg);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--dock-border);
+    box-shadow: var(--dock-shadow);
+  }
+
+  .liquid-dock-lens {
+    background: var(--dock-lens-bg);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+    border: 1px solid var(--dock-lens-border);
+    box-shadow: var(--dock-lens-shadow);
+    transition:
+      transform 140ms var(--ease-out),
+      filter 140ms var(--ease-out);
+  }
+
+  .liquid-dock-lens[data-pressed="true"] {
+    transform: scale(1.07);
+    filter: brightness(1.05) contrast(1.04);
+  }
+
+  /* Calm inline pill switcher inside Bento cards */
+  .liquid-subtle-shell {
+    background: var(--subtle-shell-bg);
+    border: 1px solid var(--subtle-shell-border);
+  }
+
+  .liquid-subtle-lens {
+    background: var(--subtle-lens-bg);
+    box-shadow: var(--subtle-lens-shadow);
+    transition:
+      transform 140ms var(--ease-out),
+      filter 140ms var(--ease-out);
+  }
+
+  .liquid-subtle-lens[data-pressed="true"] {
+    transform: scale(1.05);
+    filter: brightness(1.03);
+  }
+
+  /* Frosted Bento Box Card (20px radius, hairline border, soft layered shadow) */
+  .bento-card {
+    background: var(--surface-card);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--card-border);
+    border-radius: 20px;
     box-shadow:
-      inset 0 1px 0 var(--glass-chrome-specular),
-      var(--glass-chrome-shadow);
+      inset 0 1px 0 var(--card-specular),
+      var(--card-shadow);
   }
 
-  /* Full-bleed header backdrop with soft scroll-edge separation over content */
-  .glass-header-surface {
-    border-top: 0;
-    border-inline: 0;
-    border-bottom: 1px solid transparent;
-    box-shadow: inset 0 1px 0 var(--glass-chrome-specular);
-    transition: border-color 180ms var(--ease-out);
-  }
-
-  .glass-header-surface[data-scrolled="true"] {
-    border-bottom-color: var(--glass-chrome-border);
-    box-shadow:
-      inset 0 1px 0 var(--glass-chrome-specular),
-      var(--glass-chrome-shadow);
-  }
-
-  .glass-header-surface::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    top: 100%;
-    height: 14px;
-    pointer-events: none;
-    background: var(--glass-edge-fade);
-    opacity: 0;
-    transition: opacity 180ms var(--ease-out);
-  }
-
-  .glass-header-surface[data-scrolled="true"]::after {
-    opacity: 1;
-  }
-
-  /* Translucent dropdown / popover anchored at its trigger */
+  /* Translucent dropdown / popover / floating toast */
   .glass-popover {
-    background: var(--glass-popover-bg);
+    background: var(--popover-bg);
     -webkit-backdrop-filter: blur(18px) saturate(170%);
     backdrop-filter: blur(18px) saturate(170%);
-    border: 1px solid var(--glass-popover-border);
+    border: 1px solid var(--popover-border);
     box-shadow:
-      inset 0 1px 0 var(--glass-popover-specular),
-      var(--glass-popover-shadow);
-    transform-origin: top center;
-    animation: glass-popover-in 160ms var(--ease-out) both;
+      inset 0 1px 0 var(--card-specular),
+      var(--popover-shadow);
+    animation: glass-popover-in 170ms var(--ease-out) backwards;
   }
 
-  /* Crisp structural card / rail material (no backdrop blur on static scrolling panels) */
-  .glass-panel {
-    background: var(--surface);
-    border: 1px solid var(--glass-panel-border);
-    box-shadow:
-      inset 0 1px 0 var(--glass-panel-specular),
-      var(--glass-panel-shadow);
+  .glass-toast {
+    background: var(--popover-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    animation: toast-rise 200ms var(--ease-out) backwards;
   }
 
-  /* Immediate pointer-down tactile feedback on compositor-only transform */
+  /* Compact utility buttons and floating bottom-right corner button */
+  .glass-pill-btn {
+    background: var(--dock-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--dock-border);
+    box-shadow: var(--dock-shadow);
+  }
+
+  /* Tactile 0.97 press shrink */
   .tactile {
     touch-action: manipulation;
     transition:
-      transform 100ms var(--ease-out),
+      transform 110ms var(--ease-out),
       background-color 150ms ease,
       border-color 150ms ease,
       color 150ms ease;
@@ -269,68 +390,56 @@ body {
     transform: scale(0.97);
   }
 
-  /* Interruptible mobile drawer and dimming scrim */
-  .glass-drawer-backdrop {
-    background: var(--scrim-bg);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 220ms var(--ease-out);
+  /* Horizontal side-scroll strip with right-edge fade mask */
+  .scroll-fade-right {
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+    scrollbar-width: none;
   }
 
-  .glass-drawer-backdrop[data-open="true"] {
-    opacity: 1;
-    pointer-events: auto;
+  .scroll-fade-right::-webkit-scrollbar {
+    display: none;
   }
 
-  .glass-drawer {
-    transform-origin: top center;
-    transform: translateY(-10px) scale(0.98);
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
+  /* Progressive blurry-to-sharp image reveal */
+  .progressive-img {
+    filter: blur(8px);
+    transform: scale(1.02);
     transition:
-      transform 260ms var(--ease-drawer),
-      opacity 180ms var(--ease-out),
-      visibility 0ms linear 260ms;
+      filter 260ms var(--ease-out),
+      transform 260ms var(--ease-out);
   }
 
-  .glass-drawer[data-open="true"] {
-    transform: translateY(0) scale(1);
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-    transition:
-      transform 260ms var(--ease-drawer),
-      opacity 180ms var(--ease-out),
-      visibility 0ms;
+  .progressive-img[data-loaded="true"] {
+    filter: blur(0);
+    transform: scale(1);
   }
 }
 
-/* Primary action control from the triage-desk direction */
+/* Primary action button */
 .ts-button {
   --ts-fill: var(--accent);
   --ts-label: var(--accent-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   position: relative;
   isolation: isolate;
   box-sizing: border-box;
-  min-inline-size: 2.75rem;
-  min-block-size: 2.625rem;
+  min-inline-size: 2.5rem;
+  min-block-size: 2.5rem;
   padding: 0.5rem 1.05rem;
   appearance: none;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 12px;
   color: var(--ts-label);
   background: transparent;
   text-decoration: none;
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 590;
-  line-height: 1.28;
-  letter-spacing: normal;
+  line-height: 1.25;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -344,27 +453,26 @@ body {
   inset: 0;
   background: var(--ts-fill);
   border-radius: inherit;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
   transition:
-    transform 180ms var(--ease-out),
+    transform 160ms var(--ease-out),
     background-color 150ms ease;
 }
 
 .ts-button:focus-visible {
   outline: 2px solid var(--accent-link);
   outline-offset: 3px;
-  box-shadow: 0 0 0 3px var(--surface);
 }
 
 .ts-button:is(:disabled, [aria-disabled="true"]) {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.58;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ts-button:not(:disabled, [aria-disabled="true"]):hover::before {
     background: var(--accent-deep);
-    transform: scale(1.015);
+    transform: scale(1.012);
   }
 }
 
@@ -377,7 +485,7 @@ body {
 mark {
   background: var(--mark-bg);
   color: var(--mark-ink);
-  border-radius: 2px;
+  border-radius: 3px;
   padding: 0 2px;
 }
 
@@ -386,79 +494,62 @@ mark {
   outline-offset: 2px;
 }
 
-/* Accessibility fallbacks: reduced transparency, higher contrast, reduced motion */
+/* Accessibility fallbacks */
 @media (prefers-reduced-transparency: reduce) {
-  .glass-chrome,
+  .liquid-dock-shell,
+  .liquid-dock-lens,
+  .bento-card,
   .glass-popover,
-  .glass-panel {
+  .glass-toast,
+  .glass-pill-btn {
     background: var(--surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-
-  .glass-header-surface::after {
-    display: none;
-  }
 }
 
 @media (prefers-contrast: more) {
-  .glass-chrome,
+  .liquid-dock-shell,
+  .liquid-dock-lens,
+  .bento-card,
   .glass-popover,
-  .glass-panel {
+  .glass-toast,
+  .glass-pill-btn {
     background: var(--surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     border-color: var(--line-strong);
   }
 
-  .glass-header-surface[data-scrolled="true"] {
-    border-bottom-color: var(--line-strong);
-  }
-
-  .glass-header-surface::after {
-    display: none;
+  .liquid-dock-lens {
+    border-width: 2px;
+    border-color: var(--accent-link);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .glass-popover {
-    animation: glass-fade-in 150ms ease both;
+  .dotted-wave-svg,
+  .kinetic-letter,
+  .page-transition-right,
+  .page-transition-left,
+  .glass-popover,
+  .glass-toast {
+    animation: none !important;
   }
 
-  .glass-drawer {
+  .progressive-img,
+  .progressive-img[data-loaded="true"] {
+    filter: none !important;
     transform: none !important;
-    transition:
-      opacity 160ms ease,
-      visibility 0ms linear 160ms;
+    transition: none !important;
   }
 
-  .glass-drawer[data-open="true"] {
-    transform: none !important;
-    transition:
-      opacity 160ms ease,
-      visibility 0ms;
-  }
-
-  .glass-drawer-backdrop {
-    transition: opacity 160ms ease;
-  }
-
-  .tactile,
-  .tactile:not(:disabled, [aria-disabled="true"]):active {
-    transform: none !important;
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease,
-      color 150ms ease,
-      opacity 150ms ease;
-  }
-
-  .ts-button::before,
+  .liquid-dock-lens[data-pressed="true"],
+  .liquid-subtle-lens[data-pressed="true"],
+  .tactile:not(:disabled, [aria-disabled="true"]):active,
   .ts-button:not(:disabled, [aria-disabled="true"]):hover::before,
   .ts-button:not(:disabled, [aria-disabled="true"]):active::before {
     transform: none !important;
-    transition:
-      background-color 150ms ease,
-      opacity 150ms ease;
+    filter: none !important;
   }
 }

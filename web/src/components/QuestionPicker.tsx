@@ -30,12 +30,13 @@ export function QuestionPicker({
     [questions],
   );
 
-  const current = useMemo(() => questions.find((q) => q.i === value), [questions, value]);
+  const current = useMemo(
+    () => questions.find((q) => q.i === value),
+    [questions, value],
+  );
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     const onClick = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) {
         setOpen(false);
@@ -55,10 +56,12 @@ export function QuestionPicker({
     };
   }, [open]);
 
-  // Focus the filter input on desktop pointers only so mobile keyboards do not pop unexpectedly.
   useEffect(() => {
     if (!open) return;
-    if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(pointer: fine)").matches
+    ) {
       filterRef.current?.focus();
     }
   }, [open]);
@@ -85,27 +88,19 @@ export function QuestionPicker({
     el?.scrollIntoView({ block: "nearest" });
   }, [open, activeIndex, list]);
 
-  const pos = useMemo(() => questions.findIndex((q) => q.i === value), [questions, value]);
+  const pos = useMemo(
+    () => questions.findIndex((q) => q.i === value),
+    [questions, value],
+  );
+
   const step = (delta: number) => {
     const nextIndex = (pos + delta + questions.length) % questions.length;
     onChange(questions[nextIndex].i);
   };
 
-  const stepButtonClasses = [
-    "tactile grid h-11 flex-1 place-items-center rounded-xl border border-line bg-surface text-ink",
-    "transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)]",
-    "hover:border-line-strong hover:bg-sunken/40 sm:h-auto sm:w-11 sm:flex-none",
-  ].join(" ");
-
-  const triggerClasses = [
-    "tactile flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left",
-    "transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)]",
-    "hover:border-line-strong hover:bg-sunken/35",
-  ].join(" ");
-
   return (
-    <div ref={box} className="relative mt-4">
-      <div className="flex flex-col items-stretch gap-2 sm:flex-row">
+    <div ref={box} className="relative">
+      <div className="flex flex-col items-stretch gap-2.5 sm:flex-row">
         <button
           ref={triggerRef}
           type="button"
@@ -115,14 +110,14 @@ export function QuestionPicker({
           }}
           aria-expanded={open}
           aria-haspopup="listbox"
-          className={triggerClasses}
+          className="tactile flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 rounded-2xl border border-line bg-surface/90 px-4 py-3 text-left hover:border-line-strong hover:bg-surface"
         >
-          <Search size={18} className="shrink-0 text-accent" />
+          <Search size={18} className="shrink-0 text-accent" aria-hidden="true" />
           <span className="min-w-0 flex-1">
-            <span className="tabular block text-[12.5px] font-medium text-muted">
-              {current?.company} · Sample question {pos + 1} of {questions.length}
+            <span className="tabular block text-[12px] font-medium text-muted">
+              {current?.company} · Question {pos + 1} of {questions.length}
             </span>
-            <span className="mt-0.5 line-clamp-3 block text-[15px] font-semibold text-ink sm:line-clamp-2">
+            <span className="mt-0.5 line-clamp-2 block text-[15px] font-semibold text-ink">
               {current?.question}
             </span>
           </span>
@@ -131,6 +126,7 @@ export function QuestionPicker({
             className={`shrink-0 text-muted transition-transform duration-150 ease-[var(--ease-out)] ${
               open ? "rotate-180" : ""
             }`}
+            aria-hidden="true"
           />
         </button>
 
@@ -139,29 +135,32 @@ export function QuestionPicker({
             type="button"
             aria-label="Previous question"
             onClick={() => step(-1)}
-            className={stepButtonClasses}
+            className="tactile grid h-11 flex-1 cursor-pointer place-items-center rounded-2xl border border-line bg-surface/90 text-ink hover:border-line-strong hover:bg-surface sm:h-auto sm:w-12 sm:flex-none"
           >
-            <ChevronLeft size={18} className="shrink-0" />
+            <ChevronLeft size={18} className="shrink-0" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             aria-label="Next question"
             onClick={() => step(1)}
-            className={stepButtonClasses}
+            className="tactile grid h-11 flex-1 cursor-pointer place-items-center rounded-2xl border border-line bg-surface/90 text-ink hover:border-line-strong hover:bg-surface sm:h-auto sm:w-12 sm:flex-none"
           >
-            <ChevronRight size={18} className="shrink-0" />
+            <ChevronRight size={18} className="shrink-0" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {open && (
-        <div className="glass-popover origin-top absolute top-full right-0 left-0 z-30 mt-2 rounded-xl p-3">
-          <div className="mb-2 flex flex-wrap gap-2">
-            <label htmlFor="question-filter" className="relative min-w-[200px] flex-1">
+        <div className="glass-popover absolute top-full right-0 left-0 z-30 mt-2.5 rounded-2xl p-3">
+          <div className="mb-2.5 flex flex-wrap gap-2">
+            <label
+              htmlFor="question-filter"
+              className="relative min-w-[200px] flex-1"
+            >
               <span className="sr-only">Filter questions</span>
               <Search
-                size={15}
+                size={14}
                 className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted"
               />
               <input
@@ -177,7 +176,9 @@ export function QuestionPicker({
                 onKeyDown={(e) => {
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    setActiveIndex((idx) => Math.min(idx + 1, Math.max(0, list.length - 1)));
+                    setActiveIndex((idx) =>
+                      Math.min(idx + 1, Math.max(0, list.length - 1)),
+                    );
                   } else if (e.key === "ArrowUp") {
                     e.preventDefault();
                     setActiveIndex((idx) => Math.max(idx - 1, 0));
@@ -193,7 +194,7 @@ export function QuestionPicker({
                   list[activeIndex] ? `qp-opt-${list[activeIndex].i}` : undefined
                 }
                 placeholder="Filter by company or keyword, e.g. 3M capex"
-                className="h-9 w-full rounded-lg border border-line bg-bg pr-3 pl-8 text-[13.5px] text-ink placeholder:text-muted transition-[border-color,background-color] duration-150 focus:border-accent focus:bg-surface focus:outline-none"
+                className="h-9 w-full rounded-xl border border-line bg-surface/90 pr-3 pl-8 text-[13.5px] text-ink placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
               />
             </label>
             <select
@@ -203,7 +204,7 @@ export function QuestionPicker({
                 setType(e.target.value);
                 setActiveIndex(0);
               }}
-              className="h-9 rounded-lg border border-line bg-bg px-2.5 text-[13.5px] font-medium text-ink transition-[border-color,background-color] duration-150 focus:border-accent focus:bg-surface focus:outline-none"
+              className="h-9 rounded-xl border border-line bg-surface/90 px-3 text-[13px] font-medium text-ink focus:border-accent focus:bg-surface focus:outline-none"
             >
               <option value="all">All categories</option>
               {Object.entries(TYPE_LABEL).map(([key, label]) => (
@@ -217,7 +218,7 @@ export function QuestionPicker({
           <ul
             id="question-picker-listbox"
             role="listbox"
-            aria-label="Sample questions"
+            aria-label="Filing questions"
             className="max-h-[340px] overflow-y-auto"
           >
             {list.map((q, idx) => {
@@ -226,8 +227,8 @@ export function QuestionPicker({
               const optionTone = isSelected
                 ? "bg-accent-soft text-ink"
                 : isHighlighted
-                  ? "bg-sunken/80"
-                  : "hover:bg-sunken/80";
+                  ? "bg-sunken/85"
+                  : "hover:bg-sunken/70";
 
               return (
                 <li
@@ -242,12 +243,12 @@ export function QuestionPicker({
                       onChange(q.i);
                       setOpen(false);
                     }}
-                    className={`w-full rounded-lg px-3 py-2 text-left transition-colors duration-150 ${optionTone}`}
+                    className={`w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-colors duration-150 ${optionTone}`}
                   >
-                    <span className="line-clamp-2 block text-[14px] font-medium text-ink">
+                    <span className="line-clamp-2 block text-[13.5px] font-medium text-ink">
                       {q.question}
                     </span>
-                    <span className="mt-0.5 block text-[12.5px] font-medium text-muted">
+                    <span className="mt-0.5 block text-[12px] font-medium text-muted">
                       {q.company} · {TYPE_LABEL[q.type] ?? q.type}
                     </span>
                   </button>
@@ -255,8 +256,8 @@ export function QuestionPicker({
               );
             })}
             {list.length === 0 && (
-              <li className="px-3 py-4 text-center text-[13.5px] text-muted">
-                No matching sample questions.
+              <li className="px-3 py-5 text-center text-[13.5px] text-muted">
+                No matching questions.
               </li>
             )}
           </ul>
@@ -352,7 +353,7 @@ export const Highlight = memo(function Highlight({
   );
 });
 
-export function snippet(text: string, terms: string[], width = 250): string {
+export function snippet(text: string, terms: string[], width = 220): string {
   const flat = text.replace(/\s+/g, " ").trim();
   const lower = flat.toLowerCase();
   const positions = terms
@@ -360,7 +361,7 @@ export function snippet(text: string, terms: string[], width = 250): string {
     .filter((pos) => pos >= 0)
     .sort((a, b) => a - b);
   const firstHit = positions[0] ?? 0;
-  const start = Math.max(0, firstHit - 60);
+  const start = Math.max(0, firstHit - 55);
   const prefix = start > 0 ? "… " : "";
   const suffix = start + width < flat.length ? " …" : "";
   return `${prefix}${flat.slice(start, start + width)}${suffix}`;
