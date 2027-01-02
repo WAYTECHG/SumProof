@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 _NUM = re.compile(r"[-+]?\d[\d.,\s]*")
+_WS = re.compile(r"\s+")
 
 
 def parse_amount(text: str | None) -> float | None:
@@ -26,11 +27,14 @@ def parse_amount(text: str | None) -> float | None:
     if not s:
         return None
     negative = s.startswith("-") or s.startswith("(") or s.endswith("-")
-    m = _NUM.search(s.replace(" ", ""))
+    compact = _WS.sub("", s)
+    m = _NUM.search(compact)
     if not m:
         return None
-    body = m.group(0).lstrip("+-")
-    body = body.rstrip(".,")
+    matched = m.group(0)
+    if matched.startswith("-"):
+        negative = True
+    body = matched.lstrip("+-").rstrip(".,")
     if not body:
         return None
 

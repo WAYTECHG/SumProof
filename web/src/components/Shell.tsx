@@ -28,6 +28,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [scrolled, setScrolled] = useState(false);
   const [theme, setTheme] = useState<Theme>("light");
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const scrollSentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -41,16 +42,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const updateScrollState = () => {
-      const next = window.scrollY > 6;
-      setScrolled((prev) => (prev === next ? prev : next));
-    };
-
-    updateScrollState();
-    window.addEventListener("scroll", updateScrollState, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", updateScrollState);
-    };
+    const sentinel = scrollSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setScrolled(!entry.isIntersecting);
+      },
+      { threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -80,7 +83,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col">
+      <div
+        ref={scrollSentinelRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 h-[6px] w-px"
+      />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-accent-fill focus:px-3.5 focus:py-2 focus:text-[14px] focus:font-semibold focus:text-white"

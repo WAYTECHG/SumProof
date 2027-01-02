@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import vlm
 from .consistency import check
-from .data import load_split
+from .data import LazySplit
 from .metrics import Scores, exact_match
 
 
@@ -36,10 +36,16 @@ def main() -> None:
     model, processor = vlm.load(args.adapter)
     scores, greedy_scores = Scores(), Scores()
     flag = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
-    rows, t0 = [], time.time()
-    data = list(load_split(args.split, args.limit))
+    data = LazySplit(args.split, args.limit)
+    out = Path(args.out)
+    out.mkdir(exist_ok=True)
+    pred_path = out / f"{args.tag}_predictions.jsonl"
+    if pred_path.exists():
+        pred_path.unlink()
 
-    for n, (image, gold) in enumerate(data, 1):
+    t0 = time.perf_counter()
+    for n in range(1, len(data) + 1):
+        image, gold = data[n - 1]
         pred, candidates = vlm.extract(model, processor, image, n_samples=args.samples)
         scores.add(pred, gold)
         greedy_scores.add(candidates[0][0], gold)
@@ -48,7 +54,7 @@ def main() -> None:
         wrong = not exact_match(pred, gold)
         flag[("tp" if wrong else "fp") if flagged else ("fn" if wrong else "tn")] += 1
 
-        rows.append({
+        row = {
             "index": n - 1,
             "pred": pred.model_dump(exclude_none=True) if pred else None,
             "gold": gold.model_dump(exclude_none=True),
@@ -58,11 +64,14 @@ def main() -> None:
                 {"logprob": round(lp, 4), "valid": r is not None, "consistency": check(r).score if r else None, "raw": t}
                 for r, lp, t in candidates
             ],
-        })
+        }
+        with pred_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
         if n % 10 == 0:
             print(f"{n}/{len(data)}  {scores.as_dict()}", flush=True)
 
-    secs = (time.time() - t0) / len(data)
+    elapsed = time.perf_counter() - t0
+    secs = elapsed / len(data) if len(data) else 0.0
     precision = flag["tp"] / (flag["tp"] + flag["fp"]) if flag["tp"] + flag["fp"] else 0.0
     recall = flag["tp"] / (flag["tp"] + flag["fn"]) if flag["tp"] + flag["fn"] else 0.0
     result = {
@@ -73,13 +82,10 @@ def main() -> None:
         "metrics": scores.as_dict(),
         "greedy_metrics": greedy_scores.as_dict(),
         "review_flag": {**flag, "precision": round(precision, 4), "recall": round(recall, 4),
-                        "flag_rate": round((flag["tp"] + flag["fp"]) / len(data), 4)},
+                        "flag_rate": round((flag["tp"] + flag["fp"]) / len(data), 4) if len(data) else 0.0},
         "seconds_per_receipt": round(secs, 2),
     }
-    out = Path(args.out)
-    out.mkdir(exist_ok=True)
     (out / f"{args.tag}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-    (out / f"{args.tag}_predictions.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
     print(json.dumps(result, indent=1))
 
 

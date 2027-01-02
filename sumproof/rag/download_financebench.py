@@ -16,6 +16,7 @@ an off-by-one page error would silently ruin every retrieval score.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import os
 import re
 from pathlib import Path
 
@@ -45,7 +46,9 @@ def download_pdf(doc: str) -> tuple[str, str]:
     r = requests.get(PDF_URL.format(doc=doc), timeout=120)
     if r.status_code != 200 or r.content[:4] != b"%PDF":
         return doc, f"failed (HTTP {r.status_code})"
-    path.write_bytes(r.content)
+    tmp = path.with_suffix(".pdf.tmp")
+    tmp.write_bytes(r.content)
+    os.replace(tmp, path)
     return doc, "downloaded"
 
 

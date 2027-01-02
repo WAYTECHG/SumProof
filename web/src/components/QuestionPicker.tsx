@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { TYPE_LABEL, type QuestionDetail, type QuestionSummary } from "@/lib/types";
 
 export function QuestionPicker({
@@ -21,16 +21,28 @@ export function QuestionPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
 
-  const current = questions.find((q) => q.i === value);
+  const indexed = useMemo(
+    () =>
+      questions.map((q) => ({
+        q,
+        hay: `${q.question} ${q.company}`.toLowerCase(),
+      })),
+    [questions],
+  );
+
+  const current = useMemo(() => questions.find((q) => q.i === value), [questions, value]);
 
   useEffect(() => {
+    if (!open) {
+      return;
+    }
     const onClick = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && open) {
+      if (e.key === "Escape") {
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -53,14 +65,27 @@ export function QuestionPicker({
 
   const list = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return questions.filter((q) => {
-      const matchesType = type === "all" || q.type === type;
-      const hay = `${q.question} ${q.company}`.toLowerCase();
-      return matchesType && words.every((w) => hay.includes(w));
-    });
-  }, [questions, query, type]);
+    const out: QuestionSummary[] = [];
+    for (const item of indexed) {
+      if (type !== "all" && item.q.type !== type) {
+        continue;
+      }
+      if (words.every((w) => item.hay.includes(w))) {
+        out.push(item.q);
+      }
+    }
+    return out;
+  }, [indexed, query, type]);
 
-  const pos = questions.findIndex((q) => q.i === value);
+  useEffect(() => {
+    if (!open) return;
+    const activeItem = list[activeIndex];
+    if (!activeItem) return;
+    const el = document.getElementById(`qp-opt-${activeItem.i}`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex, list]);
+
+  const pos = useMemo(() => questions.findIndex((q) => q.i === value), [questions, value]);
   const step = (delta: number) => {
     const nextIndex = (pos + delta + questions.length) % questions.length;
     onChange(questions[nextIndex].i);
@@ -174,7 +199,10 @@ export function QuestionPicker({
             <select
               aria-label="Question category"
               value={type}
-              onChange={(e) => setType(e.target.value)}
+              onChange={(e) => {
+                setType(e.target.value);
+                setActiveIndex(0);
+              }}
               className="h-9 rounded-lg border border-line bg-bg px-2.5 text-[13.5px] font-medium text-ink transition-[border-color,background-color] duration-150 focus:border-accent focus:bg-surface focus:outline-none"
             >
               <option value="all">All categories</option>
@@ -210,7 +238,6 @@ export function QuestionPicker({
                 >
                   <button
                     type="button"
-                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => {
                       onChange(q.i);
                       setOpen(false);
@@ -239,28 +266,46 @@ export function QuestionPicker({
   );
 }
 
-export function useQuestion(i: number) {
-  const [detail, setDetail] = useState<QuestionDetail | null>(null);
+const questionCache = new Map<number, QuestionDetail>();
+
+export function useQuestion(i: number, initialDetail?: QuestionDetail) {
+  if (initialDetail && !questionCache.has(initialDetail.i)) {
+    questionCache.set(initialDetail.i, initialDetail);
+  }
+  const [detail, setDetail] = useState<QuestionDetail | null>(() => {
+    return questionCache.get(i) ?? (initialDetail?.i === i ? initialDetail : null);
+  });
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    const cached = questionCache.get(i);
+    if (cached) {
+      setDetail(cached);
+      setError(false);
+      return;
+    }
+    const controller = new AbortController();
     setError(false);
-    fetch(`/data/q/${i}.json`)
+    fetch(`/data/q/${i}.json`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then((data) => {
-        if (active) setDetail(data as QuestionDetail);
+        const parsed = data as QuestionDetail;
+        questionCache.set(i, parsed);
+        setDetail(parsed);
       })
       .catch(() => {
-        if (active) setError(true);
+        if (!controller.signal.aborted) {
+          setError(true);
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [i]);
 
+  const resolved = detail?.i === i ? detail : (questionCache.get(i) ?? null);
   return {
-    detail: detail?.i === i ? detail : null,
+    detail: resolved,
     error,
   };
 }
@@ -279,21 +324,33 @@ export function keyTerms(question: string): string[] {
   return [...new Set(filtered)].slice(0, 12);
 }
 
-export function Highlight({ text, terms }: { text: string; terms: string[] }) {
-  if (terms.length === 0) {
+export const Highlight = memo(function Highlight({
+  text,
+  terms,
+}: {
+  text: string;
+  terms: string[];
+}) {
+  const parts = useMemo(() => {
+    if (terms.length === 0) {
+      return null;
+    }
+    const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp(`(${escaped.join("|")})`, "gi");
+    return text.split(pattern);
+  }, [text, terms]);
+
+  if (!parts) {
     return <>{text}</>;
   }
-  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const pattern = new RegExp(`(${escaped.join("|")})`, "gi");
-  const parts = text.split(pattern);
   return (
     <>
       {parts.map((part, idx) =>
-        idx % 2 === 1 ? <mark key={idx}>{part}</mark> : <span key={idx}>{part}</span>,
+        idx % 2 === 1 ? <mark key={idx}>{part}</mark> : part,
       )}
     </>
   );
-}
+});
 
 export function snippet(text: string, terms: string[], width = 250): string {
   const flat = text.replace(/\s+/g, " ").trim();

@@ -25,10 +25,8 @@ import time
 from pathlib import Path
 
 import torch
-from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 
 from . import vlm
-from .data import LazySplit, load_split
 from .metrics import Scores
 from .schema import parse_model_output
 
@@ -41,10 +39,19 @@ LM_TARGETS = (
 def encode(processor, image, answer: str) -> tuple[dict, torch.Tensor]:
     """Prompt (exactly as at inference) + answer + end token. Returns model inputs and answer ids."""
     prompt = vlm.prompt_text(processor)
-    enc = processor(text=[prompt + answer + vlm.answer_suffix(processor)], images=[image], return_tensors="pt")
+    answer_text = answer + vlm.answer_suffix(processor)
+    enc = processor(text=[prompt + answer_text], images=[image], return_tensors="pt")
+    full_ids = enc["input_ids"][0]
+    answer_tokens = processor.tokenizer.encode(answer_text, add_special_tokens=False)
+    n_ans = len(answer_tokens)
+    if n_ans > 0 and n_ans <= full_ids.shape[0]:
+        tail = full_ids[-n_ans:]
+        expected = torch.tensor(answer_tokens, dtype=tail.dtype, device=tail.device)
+        if torch.equal(tail, expected):
+            return enc, tail
+    # Fallback if BPE merged tokens across the prompt/answer boundary.
     prompt_len = processor(text=[prompt], images=[image], return_tensors="pt")["input_ids"].shape[1]
-    answer_ids = enc["input_ids"][0, prompt_len:]
-    return enc, answer_ids
+    return enc, full_ids[prompt_len:]
 
 
 def answer_loss(model, enc: dict, answer_ids: torch.Tensor) -> torch.Tensor:
@@ -72,6 +79,10 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+
+    from .data import LazySplit, load_split
+
     model, processor = vlm.load()
     model.train()
     model = prepare_model_for_kbit_training(
@@ -85,7 +96,8 @@ def main() -> None:
 
     train = LazySplit("train", args.limit)  # decodes one photo at a time (RAM)
     val = list(load_split("validation", args.val_limit))
-    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.0)
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.0)
     total_steps = math.ceil(len(train) * args.epochs / args.grad_accum)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / max(1, total_steps // 20)) * max(0.0, 1 - s / total_steps)
@@ -130,7 +142,7 @@ def main() -> None:
         running += loss.item()
         micro += 1
         if micro % args.grad_accum == 0 or k == len(order):
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
             opt.step()
             sched.step()
             opt.zero_grad(set_to_none=True)

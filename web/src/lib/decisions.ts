@@ -15,9 +15,24 @@ function read(): Record<string, Decision> {
   }
 }
 
+const EMPTY: Record<string, Decision> = {};
+
 export function useDecisions() {
-  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
-  useEffect(() => setDecisions(read()), []);
+  const [decisions, setDecisions] = useState<Record<string, Decision>>(EMPTY);
+
+  useEffect(() => {
+    const loaded = read();
+    if (Object.keys(loaded).length > 0) {
+      setDecisions(loaded);
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === KEY || event.key === null) {
+        setDecisions(read());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const save = useCallback((id: number, d: Decision | null) => {
     const next = { ...read() };

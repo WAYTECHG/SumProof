@@ -246,11 +246,9 @@ body {
     animation: glass-popover-in 160ms var(--ease-out) both;
   }
 
-  /* Refined frosted structural card / rail material (never stacked light-on-light) */
+  /* Crisp structural card / rail material (no backdrop blur on static scrolling panels) */
   .glass-panel {
-    background: var(--glass-panel-bg);
-    -webkit-backdrop-filter: blur(12px) saturate(150%);
-    backdrop-filter: blur(12px) saturate(150%);
+    background: var(--surface);
     border: 1px solid var(--glass-panel-border);
     box-shadow:
       inset 0 1px 0 var(--glass-panel-specular),

@@ -3,7 +3,7 @@
 import { ExternalLink, FileText, Files } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { prettyDoc, TYPE_LABEL, type QuestionSummary } from "@/lib/types";
+import { prettyDoc, TYPE_LABEL, type QuestionDetail, type QuestionSummary } from "@/lib/types";
 import {
   Highlight,
   keyTerms,
@@ -56,20 +56,31 @@ function resolveCitedRows(
   return inferred;
 }
 
-export function FilingSearch({ questions }: { questions: QuestionSummary[] }) {
+export function FilingSearch({
+  questions,
+  initialDetail,
+}: {
+  questions: QuestionSummary[];
+  initialDetail?: QuestionDetail;
+}) {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
 
   const fromUrl = params.has("q") ? Number(params.get("q")) : NaN;
-  const validInitial =
+  const urlIndex =
     Number.isInteger(fromUrl) && fromUrl >= 0 && fromUrl < questions.length
       ? fromUrl
       : questions[0].i;
 
-  const [questionIndex, setQuestionIndex] = useState(validInitial);
-  const { detail, error } = useQuestion(questionIndex);
+  const [questionIndex, setQuestionIndex] = useState(urlIndex);
+  const { detail, error } = useQuestion(questionIndex, initialDetail);
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
+
+  useEffect(() => {
+    setQuestionIndex(urlIndex);
+    setSelectedRow(null);
+  }, [urlIndex]);
 
   const chooseQuestion = (nextIndex: number) => {
     setQuestionIndex(nextIndex);
@@ -88,16 +99,37 @@ export function FilingSearch({ questions }: { questions: QuestionSummary[] }) {
     return resolveCitedRows(answer, hits, detail.pages);
   }, [detail, answer, hits]);
 
-  // Open the primary cited page first, or fall back to the top retrieved page.
-  useEffect(() => {
-    if (!detail || selectedRow !== null || hits.length === 0) return;
-    setSelectedRow(citedRows[0] ?? hits[0].row);
-  }, [detail, selectedRow, hits, citedRows]);
+  const activeRow = useMemo(() => {
+    if (!detail) return null;
+    if (selectedRow !== null && detail.pages[String(selectedRow)]) {
+      return selectedRow;
+    }
+    return citedRows[0] ?? hits[0]?.row ?? null;
+  }, [detail, selectedRow, citedRows, hits]);
 
-  const terms = detail ? keyTerms(detail.question) : [];
+  const terms = useMemo(
+    () => (detail ? keyTerms(detail.question) : []),
+    [detail],
+  );
+
+  const hitSnippets = useMemo(() => {
+    if (!detail) return new Map<number, string>();
+    const map = new Map<number, string>();
+    for (const hit of hits) {
+      const page = detail.pages[String(hit.row)];
+      if (page) {
+        map.set(hit.row, snippet(page.text, terms));
+      }
+    }
+    return map;
+  }, [detail, hits, terms]);
+
   const activePage =
-    detail && selectedRow !== null ? detail.pages[String(selectedRow)] : null;
-  const summary = questions.find((q) => q.i === questionIndex);
+    detail && activeRow !== null ? detail.pages[String(activeRow)] : null;
+  const summary = useMemo(
+    () => questions.find((q) => q.i === questionIndex),
+    [questions, questionIndex],
+  );
 
   return (
     <>
@@ -153,7 +185,7 @@ export function FilingSearch({ questions }: { questions: QuestionSummary[] }) {
                     {citedRows.map((row) => {
                       const page = detail.pages[String(row)];
                       if (!page) return null;
-                      const isCurrent = selectedRow === row;
+                      const isCurrent = activeRow === row;
                       const buttonTone = isCurrent
                         ? "border-accent bg-accent-soft text-accent"
                         : "border-line bg-surface text-ink hover:border-line-strong hover:bg-sunken/45";
@@ -199,7 +231,7 @@ export function FilingSearch({ questions }: { questions: QuestionSummary[] }) {
                 {hits.map((hit, idx) => {
                   const page = detail.pages[String(hit.row)];
                   if (!page) return null;
-                  const active = selectedRow === hit.row;
+                  const active = activeRow === hit.row;
                   const cited = citedRows.includes(hit.row);
                   const sourceCardTone = active
                     ? "border-accent bg-accent-soft/75"
@@ -231,7 +263,7 @@ export function FilingSearch({ questions }: { questions: QuestionSummary[] }) {
                         </div>
                         <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-muted">
                           <Highlight
-                            text={snippet(page.text, terms)}
+                            text={hitSnippets.get(hit.row) ?? ""}
                             terms={terms}
                           />
                         </p>

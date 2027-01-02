@@ -20,7 +20,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { check, SUMMARY_FIELDS, type Receipt } from "@/lib/consistency";
 import { useDecisions, type Decision } from "@/lib/decisions";
-import { CheckList, cloneReceipt, FIELD_LABEL, ReceiptFields } from "./ReceiptFields";
+import { CheckList, cloneReceipt, FIELD_LABEL, ReceiptFields, receiptsEqual } from "./ReceiptFields";
 import { Button, Card, StatusText } from "./ui";
 
 export type Sample = {
@@ -125,6 +125,23 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const shownSample = useRef<number | null>(null);
   const hydratedSavedFor = useRef<number | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadSeqRef = useRef(0);
+
+  const revokeObjectUrl = useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      uploadAbortRef.current?.abort();
+      revokeObjectUrl();
+    };
+  }, [revokeObjectUrl]);
 
   const byId = useMemo(() => new Map(samples.map((s) => [s.id, s])), [samples]);
 
@@ -150,7 +167,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
         return state === "review" || state === "flagged" || isCurrent;
       });
     }
-    return orderedSamples.slice(0, 24);
+    return orderedSamples;
   }, [orderedSamples, queueFilter, decisions, current]);
 
   useEffect(() => {
@@ -159,21 +176,37 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       setLive("off");
       return;
     }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
     setLive("checking");
-    fetch(`${base}/health`, { signal: AbortSignal.timeout(2500) })
-      .then((res) => res.json())
-      .then((data) => setLive(data.ok ? "on" : "off"))
-      .catch(() => setLive("off"));
+    fetch(`${base}/health`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((data) => setLive(data?.ok ? "on" : "off"))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLive("off");
+        }
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, []);
 
   const openSample = useCallback(
     (id: number, syncUrl = true) => {
       const sample = byId.get(id);
       if (!sample) return;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      uploadSeqRef.current += 1;
+      revokeObjectUrl();
       shownSample.current = id;
-      hydratedSavedFor.current = null;
       const saved = decisions[id]?.edited;
+      hydratedSavedFor.current = saved ? id : null;
       const startReceipt = cloneReceipt(saved ?? sample.pred);
+      setBusy(false);
       setCurrent({ kind: "sample", id, src: `/data/${sample.image}` });
       setScanOriginal(cloneReceipt(sample.pred));
       setSessionBaseline(startReceipt);
@@ -186,7 +219,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
         window.history.replaceState(null, "", `/?sample=${id}`);
       }
     },
-    [byId, decisions],
+    [byId, decisions, revokeObjectUrl],
   );
 
   // Open ?sample=N if specified, otherwise open the default working example immediately.
@@ -230,14 +263,21 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       setError("Photo must be 10 MB or smaller.");
       return;
     }
-    if (current?.kind === "upload") {
-      URL.revokeObjectURL(current.src);
-    }
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    const seq = ++uploadSeqRef.current;
+
+    revokeObjectUrl();
     shownSample.current = null;
     hydratedSavedFor.current = null;
     const buffer = await file.arrayBuffer();
+    if (seq !== uploadSeqRef.current || controller.signal.aborted) {
+      return;
+    }
     const previewBlob = new Blob([buffer], { type: safeMime });
     const previewUrl = URL.createObjectURL(previewBlob);
+    objectUrlRef.current = previewUrl;
     setCurrent({ kind: "upload", name: file.name, src: previewUrl });
     setReading(null);
     setError(null);
@@ -248,8 +288,9 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     try {
       const body = new FormData();
       body.append("file", file);
-      const res = await fetch(`${base}/read`, { method: "POST", body });
+      const res = await fetch(`${base}/read`, { method: "POST", body, signal: controller.signal });
       const json = await res.json().catch(() => ({}));
+      if (seq !== uploadSeqRef.current) return;
       if (!res.ok) {
         throw new Error(json.detail || "Could not read this photo.");
       }
@@ -259,29 +300,40 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       setReading(cloneReceipt(parsed));
       setSeconds(json.seconds ?? null);
     } catch (err) {
+      if (seq !== uploadSeqRef.current || controller.signal.aborted) {
+        return;
+      }
       const message =
         err instanceof Error && err.message !== "Failed to fetch"
           ? err.message
           : "The receipt reader stopped responding. Try uploading again.";
       setError(message);
     } finally {
-      setBusy(false);
+      if (seq === uploadSeqRef.current) {
+        setBusy(false);
+      }
     }
   };
 
-  const updateReading = (fn: (draft: Receipt) => void) => {
+  const updateReading = useCallback((fn: (draft: Receipt) => void) => {
     setReading((prev) => {
       const next = cloneReceipt(prev);
       fn(next);
       return next;
     });
     setNotice(null);
-  };
+  }, []);
 
   const checks = useMemo(() => (reading ? check(reading) : []), [reading]);
-  const failedCount = checks.filter((c) => !c.passed).length;
-  const hasUnsavedEdits = JSON.stringify(reading) !== JSON.stringify(sessionBaseline);
-  const differsFromScan = JSON.stringify(reading) !== JSON.stringify(scanOriginal);
+  const failedCount = useMemo(() => checks.filter((c) => !c.passed).length, [checks]);
+  const hasUnsavedEdits = useMemo(
+    () => !receiptsEqual(reading, sessionBaseline),
+    [reading, sessionBaseline],
+  );
+  const differsFromScan = useMemo(
+    () => !receiptsEqual(reading, scanOriginal),
+    [reading, scanOriginal],
+  );
 
   const nextToReview = useMemo(() => {
     return orderedSamples.find((s) => {
@@ -324,7 +376,13 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
 
   const undoDecision = () => {
     if (!notice || notice.sampleId === undefined) return;
-    save(notice.sampleId, notice.prevDecision ?? null);
+    const prev = notice.prevDecision ?? null;
+    save(notice.sampleId, prev);
+    if (current?.kind === "sample" && current.id === notice.sampleId) {
+      const restored = cloneReceipt(prev?.edited ?? scanOriginal);
+      setSessionBaseline(restored);
+      setReading(cloneReceipt(restored));
+    }
     setNotice(null);
   };
 
@@ -393,7 +451,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
             <input
               ref={fileInput}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

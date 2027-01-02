@@ -1,5 +1,6 @@
 # Financial retrieval, vector stores, receipt metrics and tests (CPU; Windows or Linux)
 numpy
+scipy
 pandas
 pyarrow
 pydantic>=2.11

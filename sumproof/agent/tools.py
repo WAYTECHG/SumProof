@@ -19,7 +19,8 @@ from pathlib import Path
 
 from ..receipts.amounts import parse_amount
 
-RECEIPTS = Path("web/public/data/receipts.json")
+PROJECT = Path(__file__).resolve().parents[2]
+RECEIPTS = PROJECT / "web/public/data/receipts.json"
 PAGE_CHARS = 6000
 SNIPPET_CHARS = 360
 RERANK_TOP = 20
@@ -31,31 +32,46 @@ _OPS = {
     ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos,
 }
 _FUNCS = {"round": round, "abs": abs, "min": min, "max": max, "sqrt": math.sqrt}
+_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}\b)")
 
 
-def calculate(expression: str) -> float:
-    """Evaluate +, -, *, /, **, parentheses and round/abs/min/max/sqrt. Commas, $ and % signs are ignored."""
-    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", expression).replace("$", "").replace("%", "")
+def _eval_ast(text: str) -> float:
     tree = ast.parse(text, mode="eval")
 
     def ev(node):
         if isinstance(node, ast.Expression):
             return ev(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-            left, right = ev(node.left), ev(node.right)
+            left = ev(node.left)
+            right = ev(node.right)
             if isinstance(node.op, ast.Pow) and abs(right) > 100:
                 raise ValueError("exponent too large")
             return _OPS[type(node.op)](left, right)
         if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
             return _OPS[type(node.op)](ev(node.operand))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCS and not node.keywords:
-            return _FUNCS[node.func.id](*[ev(a) for a in node.args])
+            fn = _FUNCS[node.func.id]
+            args = [ev(a) for a in node.args]
+            return fn(*args)
         raise ValueError(f"not allowed in a calculation: {ast.dump(node)[:60]}")
 
     value = ev(tree)
     return round(float(value), 6)
+
+
+def calculate(expression: str) -> float:
+    """Evaluate +, -, *, /, **, parentheses and round/abs/min/max/sqrt. Commas, $ and % signs are ignored."""
+    cleaned = expression.replace("$", "").replace("%", "")
+    stripped = _THOUSANDS_RE.sub("", cleaned)
+    try:
+        return _eval_ast(stripped)
+    except TypeError:
+        # Handle compact function args like min(100,200) where stripping turned two args into one.
+        if stripped != cleaned:
+            return _eval_ast(cleaned)
+        raise
 
 
 # ---------- receipts ----------
@@ -124,12 +140,23 @@ class FilingSearch:
         self.route = fb.build_router(self.q, self.pages)
         docs = self.pages.doc_name.to_numpy()
         self.rows_of_doc = {d: np.flatnonzero(docs == d) for d in np.unique(docs)}
-        self.embedder = SentenceTransformer(fb.EMBED_MODEL, device="cpu", model_kwargs={"dtype": "float32"},
-                                            tokenizer_kwargs={"padding_side": "left"})
+        # Keep the 0.6B query embedder on CPU (~30-50 ms per query) and rerank batch_size=4 so the
+        # 8 GB GPU still has headroom for Ollama's qwen3.5:4b + 32k KV cache without spilling to RAM.
         gpu = torch.cuda.is_available()
-        self.reranker = CrossEncoder(fb.RERANK_MODEL, device="cuda" if gpu else "cpu",
-                                     model_kwargs={"dtype": "float16" if gpu else "float32"}, max_length=fb.MAX_TOKENS,
-                                     prompts={"finance": fb.RERANK_INSTRUCTION}, default_prompt_name="finance")
+        self.embedder = SentenceTransformer(
+            fb.EMBED_MODEL,
+            device="cpu",
+            model_kwargs={"dtype": "float32"},
+            tokenizer_kwargs={"padding_side": "left"},
+        )
+        self.reranker = CrossEncoder(
+            fb.RERANK_MODEL,
+            device="cuda" if gpu else "cpu",
+            model_kwargs={"dtype": "float16" if gpu else "float32"},
+            max_length=fb.MAX_TOKENS,
+            prompts={"finance": fb.RERANK_INSTRUCTION},
+            default_prompt_name="finance",
+        )
 
     def search(self, query: str, top_k: int = 5) -> list[dict]:
         np = self.np
@@ -140,7 +167,8 @@ class FilingSearch:
             cand = self.faiss_index.search(self.index, vec, min(RERANK_TOP, len(ids)), allowed_ids=ids)
         else:
             cand = self.faiss_index.search(self.index, vec, RERANK_TOP)
-        scores = self.reranker.predict([(query, self.pages.text.iloc[j]) for j in cand], batch_size=4)
+        pairs = [(query, self.pages.text.iloc[j]) for j in cand]
+        scores = self.reranker.predict(pairs, batch_size=4)
         order = np.argsort(-np.asarray(scores))[: max(1, min(int(top_k), 10))]
         return [self.describe(int(cand[k]), query, float(scores[k])) for k in order]
 
@@ -152,11 +180,28 @@ class FilingSearch:
         return out
 
     def read(self, page_id: int) -> dict:
-        row = int(page_id)
-        if not 0 <= row < len(self.pages):
-            raise ValueError(f"no page {page_id}; use a page_id returned by search_filings")
-        doc, page = self.pages.doc_name.iloc[row], int(self.pages.page.iloc[row])
-        return {"page_id": row, "filing": doc.replace("_", " "), "page": page + 1, "text": self.pages.text.iloc[row][:PAGE_CHARS]}
+        return read_filing_page(page_id, pages=self.pages)
+
+
+@lru_cache(maxsize=1)
+def _pages():
+    import pandas as pd
+
+    pages = pd.read_parquet(PROJECT / "data/financebench/pages.parquet")
+    pages["text"] = pages.text.fillna("")
+    return pages
+
+
+def read_filing_page(page_id: int, pages=None) -> dict:
+    """Read one filing page directly from pages.parquet without loading embedding/reranker models."""
+    table = pages if pages is not None else (_search.pages if _search is not None else _pages())
+    row = int(page_id)
+    if not 0 <= row < len(table):
+        raise ValueError(f"no page {page_id}; use a page_id returned by search_filings")
+    doc = table.doc_name.iloc[row]
+    page = int(table.page.iloc[row])
+    text = table.text.iloc[row][:PAGE_CHARS]
+    return {"page_id": row, "filing": doc.replace("_", " "), "page": page + 1, "text": text}
 
 
 _search: FilingSearch | None = None

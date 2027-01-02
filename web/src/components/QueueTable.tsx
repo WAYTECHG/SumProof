@@ -4,7 +4,7 @@
 import { Download, Search, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { check, formatAmount, parseAmount } from "@/lib/consistency";
 import { useDecisions, type Decision } from "@/lib/decisions";
 import type { ReceiptRecord } from "@/lib/types";
@@ -41,43 +41,68 @@ export function QueueTable({ receipts }: { receipts: ReceiptRecord[] }) {
   const pathname = usePathname();
   const { decisions } = useDecisions();
 
-  const initialFilterParam = params.get("filter") as Filter | null;
-  const initialFilter: Filter =
-    initialFilterParam && VALID_FILTERS.has(initialFilterParam)
-      ? initialFilterParam
-      : "all";
-  const initialQuery = params.get("q") ?? "";
+  const urlFilterParam = params.get("filter") as Filter | null;
+  const urlFilter: Filter =
+    urlFilterParam && VALID_FILTERS.has(urlFilterParam) ? urlFilterParam : "all";
+  const urlQuery = params.get("q") ?? "";
 
-  const [filter, setFilterState] = useState<Filter>(initialFilter);
-  const [query, setQueryState] = useState(initialQuery);
+  const [filter, setFilterState] = useState<Filter>(urlFilter);
+  const [query, setQueryState] = useState(urlQuery);
+  const urlTimerRef = useRef<number | null>(null);
 
-  const syncUrl = (nextFilter: Filter, nextQuery: string) => {
-    const nextParams = new URLSearchParams();
-    if (nextFilter !== "all") {
-      nextParams.set("filter", nextFilter);
-    }
-    if (nextQuery.trim()) {
-      nextParams.set("q", nextQuery);
-    }
-    const qs = nextParams.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  };
+  useEffect(() => {
+    setFilterState(urlFilter);
+    setQueryState(urlQuery);
+  }, [urlFilter, urlQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (urlTimerRef.current !== null) {
+        window.clearTimeout(urlTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncUrl = useCallback(
+    (nextFilter: Filter, nextQuery: string) => {
+      const nextParams = new URLSearchParams();
+      if (nextFilter !== "all") {
+        nextParams.set("filter", nextFilter);
+      }
+      if (nextQuery.trim()) {
+        nextParams.set("q", nextQuery);
+      }
+      const qs = nextParams.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router],
+  );
 
   const setFilter = (nextFilter: Filter) => {
+    if (urlTimerRef.current !== null) {
+      window.clearTimeout(urlTimerRef.current);
+      urlTimerRef.current = null;
+    }
     setFilterState(nextFilter);
     syncUrl(nextFilter, query);
   };
 
   const setQuery = (nextQuery: string) => {
     setQueryState(nextQuery);
-    syncUrl(filter, nextQuery);
+    if (urlTimerRef.current !== null) {
+      window.clearTimeout(urlTimerRef.current);
+    }
+    urlTimerRef.current = window.setTimeout(() => {
+      urlTimerRef.current = null;
+      syncUrl(filter, nextQuery);
+    }, 200);
   };
 
   const rows = useMemo(() => {
     return receipts.map((receipt) => {
       const decision = decisions[receipt.id];
       const reading = decision?.edited ?? receipt.pred;
-      const liveChecks = reading ? check(reading) : receipt.checks;
+      const liveChecks = decision?.edited ? check(decision.edited) : receipt.checks;
       const passed = liveChecks.filter((c) => c.passed).length;
       const allPassed = passed === liveChecks.length;
       const effectiveFlagged = liveChecks.length > 0 ? !allPassed : receipt.flagged;

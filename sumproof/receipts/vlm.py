@@ -17,7 +17,13 @@ import os
 
 import torch
 import torch.nn.functional as F
-from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
+from transformers import (
+    AutoModelForImageTextToText,
+    AutoProcessor,
+    BitsAndBytesConfig,
+    LogitsProcessor,
+    LogitsProcessorList,
+)
 
 from .schema import Receipt, parse_model_output
 
@@ -94,6 +100,55 @@ def sequence_logprob(model, inputs, gen_ids: torch.Tensor) -> float:
     return float(logp.gather(1, gen_ids.unsqueeze(1)).mean())
 
 
+class _StreamLogProb(LogitsProcessor):
+    """Accumulate exact raw token log-probs during generate() without storing all step logits.
+
+    Peak extra memory is one step's [batch, vocab] float32 tensor (~3.9 MB for batch=4, 248k vocab)
+    instead of [steps, batch, vocab] (~3 GB), while avoiding redundant teacher-forced forward passes.
+    """
+
+    def __init__(self, eos_token_id: int | None) -> None:
+        self.eos = eos_token_id
+        self.prev_logp: torch.Tensor | None = None
+        self.sum_logp: torch.Tensor | None = None
+        self.counts: torch.Tensor | None = None
+        self.finished: torch.Tensor | None = None
+
+    def _consume(self, sampled_tokens: torch.Tensor) -> None:
+        if self.prev_logp is None or self.sum_logp is None or self.counts is None or self.finished is None:
+            return
+        active = ~self.finished
+        if active.any():
+            gathered = self.prev_logp.gather(1, sampled_tokens.unsqueeze(1)).squeeze(1)
+            self.sum_logp = self.sum_logp + torch.where(active, gathered, 0.0)
+            self.counts = self.counts + active.to(torch.int64)
+        if self.eos is not None:
+            self.finished = self.finished | (sampled_tokens == self.eos)
+
+    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
+        if self.prev_logp is None:
+            batch_size = scores.shape[0]
+            device = scores.device
+            self.sum_logp = torch.zeros(batch_size, dtype=torch.float32, device=device)
+            self.counts = torch.zeros(batch_size, dtype=torch.int64, device=device)
+            self.finished = torch.zeros(batch_size, dtype=torch.bool, device=device)
+        else:
+            self._consume(input_ids[:, -1])
+        self.prev_logp = F.log_softmax(scores.float(), dim=-1)
+        return scores
+
+    def finalize(self, final_tokens: torch.Tensor) -> list[float]:
+        """Fold in the last generated token of each sequence and return mean log-probs."""
+        self._consume(final_tokens)
+        self.prev_logp = None
+        if self.sum_logp is None or self.counts is None:
+            return []
+        means: list[float] = []
+        for total, count in zip(self.sum_logp.tolist(), self.counts.tolist()):
+            means.append(total / count if count > 0 else float("-inf"))
+        return means
+
+
 @torch.inference_mode()
 def generate(model, processor, image, n_samples: int = 0, temperature: float = 0.7, max_new_tokens: int = 768):
     """Return [(raw_text, mean_logprob)]: greedy first, then n_samples sampled candidates."""
@@ -108,14 +163,17 @@ def generate(model, processor, image, n_samples: int = 0, temperature: float = 0
 
     results = []
     for kw in runs:
-        seqs = model.generate(**inputs, max_new_tokens=max_new_tokens, **kw)
-        for seq in seqs:
+        tracker = _StreamLogProb(eos_token_id=eos) if n_samples else None
+        extra = {"logits_processor": LogitsProcessorList([tracker])} if tracker is not None else {}
+        seqs = model.generate(**inputs, max_new_tokens=max_new_tokens, **kw, **extra)
+        logprobs = tracker.finalize(seqs[:, -1]) if tracker is not None else [0.0] * len(seqs)
+        for seq, lp in zip(seqs, logprobs):
             gen = seq[prompt_len:]
-            gen = gen[(gen != pad)]
             if eos is not None and (gen == eos).any():
                 gen = gen[: int((gen == eos).nonzero()[0]) + 1]
+            elif pad is not None:
+                gen = gen[gen != pad]
             text = processor.decode(gen, skip_special_tokens=True)
-            lp = sequence_logprob(model, inputs, gen) if n_samples else 0.0
             results.append((text, lp))
     return results
 

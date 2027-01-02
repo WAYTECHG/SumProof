@@ -28,7 +28,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .receipts.schema import Receipt
 
 ADAPTER = os.environ.get("SUMPROOF_ADAPTER", "runs/sft/adapter-epoch1.0")
-SAMPLES = int(os.environ.get("SUMPROOF_SAMPLES", "0"))
+SAMPLES = max(0, int(os.environ.get("SUMPROOF_SAMPLES", "0")))
 ORIGINS = os.environ.get("SUMPROOF_ORIGINS", "http://localhost:3000,https://sumproof.vercel.app").split(",")
 MAX_BYTES = 10 * 1024 * 1024
 
@@ -69,11 +69,14 @@ def create_app(reader: Reader | None = None) -> FastAPI:
     )
 
     @app.get("/health")
-    def health() -> dict:
+    async def health() -> dict:
         return {"ok": state["read"] is not None, "adapter": ADAPTER, "readings": SAMPLES + 1}
 
     @app.post("/read")
     def read(file: UploadFile = File(...)) -> dict:
+        reader_fn = state["read"]
+        if reader_fn is None:
+            raise HTTPException(503, "Receipt reader is still loading.")
         if not (file.content_type or "").startswith("image/"):
             raise HTTPException(415, "Please upload a photo (JPG, PNG or WebP).")
         data = file.file.read(MAX_BYTES + 1)
@@ -88,7 +91,7 @@ def create_app(reader: Reader | None = None) -> FastAPI:
 
         start = time.perf_counter()
         with gpu:
-            receipt = state["read"](image)
+            receipt = reader_fn(image)
         seconds = round(time.perf_counter() - start, 1)
         if receipt is None:
             raise HTTPException(422, "No receipt could be read from this photo. Try a sharper, straight-on photo.")

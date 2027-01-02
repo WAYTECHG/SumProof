@@ -26,9 +26,10 @@ export function parseAmount(text: string | undefined | null): number | null {
   if (text === undefined || text === null) return null;
   const s = String(text).trim();
   if (!s) return null;
-  const negative = s.startsWith("-") || s.startsWith("(") || s.endsWith("-");
-  const m = s.replace(/ /g, "").match(NUM);
+  let negative = s.startsWith("-") || s.startsWith("(") || s.endsWith("-");
+  const m = s.replace(/\s+/g, "").match(NUM);
   if (!m) return null;
+  if (m[0].startsWith("-")) negative = true;
   const body = m[0].replace(/^[+-]+/, "").replace(/[.,]+$/, "");
   if (!body) return null;
   const lastSep = Math.max(body.lastIndexOf("."), body.lastIndexOf(","));

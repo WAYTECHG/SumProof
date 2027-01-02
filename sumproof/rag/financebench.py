@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .fusion import rrf, tokenize
+from .fusion import SparseBM25, rrf, tokenize
 from . import index as faiss_index
 
 DATA = Path("data/financebench")
@@ -150,15 +150,13 @@ def score(ranked: list[int], gold: set[int]) -> dict:
 
 
 def main() -> None:
-    from rank_bm25 import BM25Okapi
-
     q, pages = load()
     key_to_row = {(d, p): i for i, (d, p) in enumerate(zip(pages.doc_name, pages.page))}
     golds = [{key_to_row[(e["doc_name"], e["evidence_page_num"])] for e in ev if (e["doc_name"], e["evidence_page_num"]) in key_to_row}
              for ev in q.evidence]
 
     print("building BM25 ...")
-    bm25 = BM25Okapi([tokenize(t) for t in pages.text])
+    bm25 = SparseBM25([tokenize(t) for t in pages.text])
     page_vecs = embed_pages(pages).astype(np.float32)
     query_vecs = embed_queries(q.question.tolist()).astype(np.float32)
     vindex = faiss_index.load_or_build(DATA / "pages_flat.faiss", page_vecs, kind="flat")
@@ -166,13 +164,14 @@ def main() -> None:
     doc_of_row = pages.doc_name.to_numpy()
     rows_of_doc = {d: np.flatnonzero(doc_of_row == d) for d in np.unique(doc_of_row)}
 
+    dense_ranks = faiss_index.search_batch(vindex, query_vecs, 200)
+
     runs = {name: [] for name in ("1_bm25", "2_dense", "3_hybrid_rrf", "4_dense_routed", "5_dense_routed_reranked")}
     routed_ok, candidates_for_rerank = 0, []
     rankings = []  # per-question top 10 of every method, for the web interface and error analysis
     for i, question in enumerate(q.question):
-        bm = bm25.get_scores(tokenize(question))
-        bm_rank = [int(j) for j in np.argsort(-bm)[:200]]
-        dn_rank = faiss_index.search(vindex, query_vecs[i], 200)
+        bm_rank = bm25.top_k(tokenize(question), 200)
+        dn_rank = dense_ranks[i]
         hy = rrf([bm_rank, dn_rank])
 
         allowed = route(question)
@@ -190,16 +189,25 @@ def main() -> None:
         rankings.append({"i": i, "routed_filings": allowed, "gold_rows": sorted(golds[i]),
                          "bm25": bm_rank[:10], "dense": dn_rank[:10], "hybrid": hy[:10], "routed": routed[:10]})
 
-    # Step 5: rerank the top routed pages with a cross-encoder.
+    # Step 5: rerank the top routed pages with a cross-encoder in one length-sorted batch.
     from sentence_transformers import CrossEncoder
 
     reranker = CrossEncoder(RERANK_MODEL, model_kwargs={"dtype": "float16"}, max_length=MAX_TOKENS,
                             prompts={"finance": RERANK_INSTRUCTION}, default_prompt_name="finance")
     t0 = time.time()
-    for i, question in enumerate(q.question):
-        cand = candidates_for_rerank[i]
-        s = reranker.predict([(question, pages.text.iloc[j]) for j in cand], batch_size=4)
-        order = np.argsort(-np.asarray(s))
+    all_pairs: list[tuple[str, str]] = []
+    offsets: list[tuple[int, int]] = []
+    page_texts = pages.text.tolist()
+    for question, cand in zip(q.question, candidates_for_rerank):
+        start = len(all_pairs)
+        for row_id in cand:
+            all_pairs.append((question, page_texts[row_id]))
+        offsets.append((start, len(all_pairs)))
+
+    all_scores = np.asarray(reranker.predict(all_pairs, batch_size=16))
+    for i, (cand, (start, end)) in enumerate(zip(candidates_for_rerank, offsets)):
+        s = all_scores[start:end]
+        order = np.argsort(-s)
         reranked = [cand[j] for j in order]
         runs["5_dense_routed_reranked"].append(score(reranked, golds[i]))
         rankings[i]["reranked"] = reranked[:10]

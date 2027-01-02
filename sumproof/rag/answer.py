@@ -126,8 +126,14 @@ def is_refusal(text: str) -> bool:
 def parse_citations(text: str) -> list[int]:
     """1-based page numbers cited as [n] (in the Source line, or anywhere if there is none)."""
     m = re.search(r"source[s]?\s*:(.*)$", text, flags=re.I | re.S)
-    if m:  # the Source line may drop the brackets: "Source: 1" or "Source: [1], [3]"
-        return sorted({int(n) for n in re.findall(r"(?<![\d.,])(\d{1,2})(?![\d.,%])", m.group(1))})
+    if m:
+        tail = m.group(1)
+        bracketed = re.findall(r"\[(\d{1,2})\]", tail)
+        if bracketed:
+            return sorted({int(n) for n in bracketed})
+        # Fallback when brackets are omitted ("Source: 1, 3"), ignoring tokens like "3M", "10K", or "page 60".
+        cleaned = re.sub(r"\bpage\s+\d+\b", " ", tail, flags=re.I)
+        return sorted({int(n) for n in re.findall(r"(?<![\w.,])(\d{1,2})(?![\w.,%])", cleaned)})
     return sorted({int(n) for n in re.findall(r"\[(\d{1,2})\]", text)})
 
 
@@ -140,16 +146,18 @@ def numbers(text: str) -> list[float]:
     out = []
     for m in _NUM.finditer(text):
         raw = m.group(0)
-        digits = re.sub(r"[^\d.\-]", "", raw.split("%")[0])
+        unit = (m.group(1) or "").lower()
+        num_part = raw[: -len(m.group(1))] if m.group(1) else raw
+        num_part = num_part.strip()
+        digits = re.sub(r"[^\d.\-]", "", num_part)
         if not digits or digits in {".", "-"}:
             continue
         try:
             v = float(digits)
         except ValueError:
             continue
-        if raw.strip().startswith("(") and raw.strip().endswith(")"):
+        if num_part.startswith("(") and num_part.endswith(")"):
             v = -abs(v)
-        unit = (m.group(1) or "").lower()
         out.append(v * _SCALE.get(unit, 1.0))
     return out
 
@@ -161,7 +169,8 @@ def stated_numbers(answer: str) -> list[float]:
     whose working happens to contain the right figure while its stated result is wrong.
     """
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer.strip()):
-        nums = [v for v in numbers(re.sub(r"\b(?:FY|fiscal\s+)?(?:19|20)\d{2}\b", " ", sentence)) if v]
+        cleaned = re.sub(r"\b(?:FY|fiscal\s+)?(?:19|20)\d{2}\b", " ", sentence)
+        nums = numbers(cleaned)
         if nums:
             return nums
     return []
@@ -278,7 +287,7 @@ def judge(limit: int | None) -> None:
     q, _, _ = _load_data()
     answers = [a for a in _load_jsonl(ANSWERS) if limit is None or a["i"] < limit]
     done = {(j["i"], j["mode"]) for j in _load_jsonl(JUDGEMENTS)}
-    todo = [a for a in answers if (a["i"], a["mode"]) not in done and not is_refusal(a["answer"])]
+    todo = [a for a in answers if (a["i"], a["mode"]) not in done and a["answer"].strip() and not is_refusal(a["answer"])]
     print(f"{len(todo)} answers to grade (refusals are not graded)")
     if not todo:
         return

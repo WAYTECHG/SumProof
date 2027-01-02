@@ -19,7 +19,6 @@ The no-thinking run uses the same engine and quantisation, so the comparison iso
 from __future__ import annotations
 
 import argparse
-import json
 import time
 
 from .answer import ANSWERS, _append, _load_data, _load_jsonl, build_messages, select_pages
@@ -80,23 +79,43 @@ def main() -> None:
                               "answer_tokens": r.eval_count, "thinking_tokens": 0, "seconds": round(time.perf_counter() - t0, 2)})
 
         # Think once up to the largest budget, then answer from each prefix.
+        missing_budgets = [b for b in BUDGETS if (i, mode_name(b)) not in done]
+        if not missing_budgets:
+            continue
         prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=True)
         t0 = time.perf_counter()
         thinking, r = gen(prompt, max(BUDGETS), ["</think>"])
         think_secs = time.perf_counter() - t0
         thinking = thinking.split("</think>")[0]
-        for b in BUDGETS:
-            if (i, mode_name(b)) in done:
-                continue
+        total_eval = max(1, r.eval_count or 0)
+        cached_answers: dict[int, tuple[str, int, float]] = {}
+        for b in missing_budgets:
             prefix, used, was_cut = cut(tok, thinking, b)
             # At the largest budget the reasoning text can re-tokenise to just under the limit; Ollama's
             # stop reason is the reliable signal that the model was still thinking.
             was_cut = was_cut or (b == max(BUDGETS) and r.done_reason == "length")
-            t1 = time.perf_counter()
-            text, ra = gen(prompt + prefix + CLOSE, 400, ["<|im_end|>"])
-            _append(ANSWERS, {**base, "mode": mode_name(b), "answer": text.strip(), "prompt_tokens": r.prompt_eval_count,
-                              "answer_tokens": ra.eval_count, "thinking_tokens": used, "budget_reached": was_cut,
-                              "seconds": round(think_secs * used / max(1, r.eval_count) + time.perf_counter() - t1, 2)})
+            if used in cached_answers:
+                ans_text, ans_tokens, ans_secs = cached_answers[used]
+            else:
+                t1 = time.perf_counter()
+                text, ra = gen(prompt + prefix + CLOSE, 400, ["<|im_end|>"])
+                ans_text = text.strip()
+                ans_tokens = ra.eval_count or 0
+                ans_secs = time.perf_counter() - t1
+                cached_answers[used] = (ans_text, ans_tokens, ans_secs)
+            _append(
+                ANSWERS,
+                {
+                    **base,
+                    "mode": mode_name(b),
+                    "answer": ans_text,
+                    "prompt_tokens": r.prompt_eval_count,
+                    "answer_tokens": ans_tokens,
+                    "thinking_tokens": used,
+                    "budget_reached": was_cut,
+                    "seconds": round(think_secs * used / total_eval + ans_secs, 2),
+                },
+            )
         print(f"{k}/{len(questions)} q{i}: thought {r.eval_count} tokens in {think_secs:.0f}s"
               f"{' (budget reached)' if r.done_reason == 'length' else ''}", flush=True)
 

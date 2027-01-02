@@ -27,7 +27,7 @@ def expected_errors(fn):
     def wrapper(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except (ValueError, SyntaxError, ZeroDivisionError) as e:
+        except (ValueError, SyntaxError, ZeroDivisionError, TypeError, OverflowError) as e:
             raise ToolError(str(e) or type(e).__name__) from e
 
     return wrapper
@@ -59,7 +59,7 @@ def search_filings(query: str, top_k: int = 5) -> list[dict]:
 @expected_errors
 def read_page(page_id: int) -> dict:
     """Read the full text of one filing page (a page_id from search_filings)."""
-    return tools.filings().read(page_id)
+    return tools.read_filing_page(page_id)
 
 
 @server.tool()

@@ -104,6 +104,7 @@ def search(conn, query: np.ndarray, k: int, docs: list[str] | None = None, exact
         rows = conn.execute(
             f"SELECT id FROM pages {where} ORDER BY embedding <#> %(q)s LIMIT %(k)s",
             {"q": np.asarray(query, dtype=np.float32), "k": k, "docs": docs},
+            prepare=True,
         ).fetchall()
     return [r[0] for r in rows]
 
@@ -133,14 +134,24 @@ def bench() -> None:
             else:
                 same_routed += 1
 
-        # 2. latency, each mode in its own warm loop. Interleaving them lets the exact full-table
-        #    scans push the HNSW index out of shared_buffers and makes HNSW look slow.
-        def timed(**kw):
+        # 2. latency, each mode in its own warm loop with session GUCs set once and prepared SQL
+        #    so we measure pgvector search rather than per-query transaction/SET round-trips.
+        sql = "SELECT id FROM pages ORDER BY embedding <#> %(q)s LIMIT 10"
+
+        def timed(exact: bool, ef_search: int = 100):
+            if exact:
+                conn.execute("SET enable_indexscan = off; SET enable_seqscan = on")
+            else:
+                conn.execute(f"SET enable_indexscan = on; SET enable_seqscan = off; SET hnsw.ef_search = {int(ef_search)}")
+            for qv in query_vecs[:5]:
+                conn.execute(sql, {"q": qv}, prepare=True).fetchall()
             res, ms = [], []
             for qv in query_vecs:
                 t0 = time.perf_counter()
-                res.append(search(conn, qv, 10, **kw))
+                rows = conn.execute(sql, {"q": qv}, prepare=True).fetchall()
                 ms.append((time.perf_counter() - t0) * 1000)
+                res.append([r[0] for r in rows])
+            conn.execute("RESET enable_indexscan; RESET enable_seqscan; RESET hnsw.ef_search")
             return res, ms
 
         exact_res, ms_exact = timed(exact=True)
