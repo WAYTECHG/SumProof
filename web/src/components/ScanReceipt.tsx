@@ -20,8 +20,17 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { check, SUMMARY_FIELDS, type Receipt } from "@/lib/consistency";
 import { useDecisions, type Decision } from "@/lib/decisions";
-import { CheckList, cloneReceipt, FIELD_LABEL, ReceiptFields, receiptsEqual } from "./ReceiptFields";
-import { Button, Card, StatusText } from "./ui";
+import { KineticHeading } from "./KineticHeading";
+import { LiquidGlassTabs } from "./LiquidGlassTabs";
+import { ProgressiveImage } from "./ProgressiveImage";
+import {
+  CheckList,
+  cloneReceipt,
+  FIELD_LABEL,
+  ReceiptFields,
+  receiptsEqual,
+} from "./ReceiptFields";
+import { Button, Card, formatReceiptCode, StatusText } from "./ui";
 
 export type Sample = {
   id: number;
@@ -36,6 +45,8 @@ type Current =
 
 type LiveState = "checking" | "on" | "off";
 type QueueFilter = "review" | "all";
+type SaveFeedback = { action: "approved" | "review"; phase: "saving" | "saved" } | null;
+
 type Notice = {
   text: string;
   tone: "good" | "warn";
@@ -120,14 +131,18 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   const [seconds, setSeconds] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<SaveFeedback>(null);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState(false);
+
   const fileInput = useRef<HTMLInputElement>(null);
   const shownSample = useRef<number | null>(null);
   const hydratedSavedFor = useRef<number | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const uploadSeqRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const revokeObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
@@ -140,12 +155,13 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     return () => {
       uploadAbortRef.current?.abort();
       revokeObjectUrl();
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, [revokeObjectUrl]);
 
   const byId = useMemo(() => new Map(samples.map((s) => [s.id, s])), [samples]);
 
-  // Flagged receipts first, followed by balanced samples.
   const orderedSamples = useMemo(() => {
     const needsReview = samples.filter((s) => s.flagged);
     const balanced = samples.filter((s) => !s.flagged);
@@ -207,6 +223,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       hydratedSavedFor.current = saved ? id : null;
       const startReceipt = cloneReceipt(saved ?? sample.pred);
       setBusy(false);
+      setSaveFeedback(null);
       setCurrent({ kind: "sample", id, src: `/data/${sample.image}` });
       setScanOriginal(cloneReceipt(sample.pred));
       setSessionBaseline(startReceipt);
@@ -222,7 +239,6 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     [byId, decisions, revokeObjectUrl],
   );
 
-  // Open ?sample=N if specified, otherwise open the default working example immediately.
   useEffect(() => {
     const queryParam = params.get("sample");
     if (queryParam !== null && /^\d+$/.test(queryParam)) {
@@ -238,7 +254,6 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     }
   }, [params, openSample, samples, byId]);
 
-  // Hydrate saved browser edits once after initial mount when localStorage loads.
   const currentSampleId = current?.kind === "sample" ? current.id : null;
   const savedEdit = currentSampleId !== null ? decisions[currentSampleId]?.edited : undefined;
 
@@ -288,7 +303,11 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     try {
       const body = new FormData();
       body.append("file", file);
-      const res = await fetch(`${base}/read`, { method: "POST", body, signal: controller.signal });
+      const res = await fetch(`${base}/read`, {
+        method: "POST",
+        body,
+        signal: controller.signal,
+      });
       const json = await res.json().catch(() => ({}));
       if (seq !== uploadSeqRef.current) return;
       if (!res.ok) {
@@ -322,10 +341,12 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       return next;
     });
     setNotice(null);
+    setSaveFeedback(null);
   }, []);
 
   const checks = useMemo(() => (reading ? check(reading) : []), [reading]);
   const failedCount = useMemo(() => checks.filter((c) => !c.passed).length, [checks]);
+  const passedCount = checks.length - failedCount;
   const hasUnsavedEdits = useMemo(
     () => !receiptsEqual(reading, sessionBaseline),
     [reading, sessionBaseline],
@@ -351,7 +372,8 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = current?.kind === "sample" ? `receipt-${current.id}.csv` : "receipt.csv";
+    link.download =
+      current?.kind === "sample" ? `${formatReceiptCode(current.id)}.csv` : "receipt.csv";
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -360,18 +382,34 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
     if (current?.kind !== "sample" || !reading) return;
     const previous = decisions[current.id] ?? null;
     const persisted = differsFromScan ? cloneReceipt(reading) : undefined;
-    save(current.id, {
+    const sampleId = current.id;
+
+    setSaveFeedback({ action: status, phase: "saving" });
+    save(sampleId, {
       status,
       edited: persisted,
       at: new Date().toISOString(),
     });
     setSessionBaseline(cloneReceipt(reading));
+
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+
+    saveTimerRef.current = window.setTimeout(() => {
+      setSaveFeedback({ action: status, phase: "saved" });
+      saveTimerRef.current = window.setTimeout(() => setSaveFeedback(null), 1600);
+    }, 180);
+
     setNotice({
-      text: status === "approved" ? "Approved." : "Flagged for review.",
+      text:
+        status === "approved"
+          ? `${formatReceiptCode(sampleId)} approved`
+          : `${formatReceiptCode(sampleId)} flagged for review`,
       tone: status === "approved" ? "good" : "warn",
       prevDecision: previous,
-      sampleId: current.id,
+      sampleId,
     });
+    toastTimerRef.current = window.setTimeout(() => setNotice(null), 5500);
   };
 
   const undoDecision = () => {
@@ -383,6 +421,7 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
       setSessionBaseline(restored);
       setReading(cloneReceipt(restored));
     }
+    setSaveFeedback(null);
     setNotice(null);
   };
 
@@ -403,51 +442,57 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
   const canUpload = live === "on";
   const currentDecision = currentSampleId !== null ? decisions[currentSampleId] : undefined;
 
+  const filterTabs = useMemo(
+    () => [
+      { id: "review", label: "Needs review", badge: reviewCount },
+      { id: "all", label: "All", badge: samples.length },
+    ],
+    [reviewCount, samples.length],
+  );
+
   return (
-    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[288px_minmax(0,1fr)]">
-      {/* Left rail: upload box (only when live backend is enabled) + triage queue */}
-      <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-[76px]">
-        {canUpload && (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInput.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                fileInput.current?.click();
-              }
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              const file = e.dataTransfer.files[0];
-              if (file) upload(file);
-            }}
-            className={`rounded-xl p-4 transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] cursor-pointer border-dashed ${
-              dragging
-                ? "border border-accent bg-accent-soft"
-                : "glass-panel tactile hover:border-accent"
-            }`}
-          >
-            <div className="flex items-start gap-3">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
-                <ImageUp size={18} className="shrink-0" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[14.5px] font-semibold text-ink">
-                  Upload a receipt
-                </p>
-                <p className="mt-0.5 text-[12.5px] font-medium text-muted">
-                  Drop JPG, PNG, or WebP (up to 10 MB) or browse.
-                </p>
-              </div>
-            </div>
+    <div className="flex flex-col gap-5">
+      <KineticHeading
+        text="Receipt Verification"
+        subtitle="Inspect receipt photos, verify arithmetic live, and export balanced rows."
+      />
+
+      {/* Horizontal side-scroll Bento receipt strip (no left sidebar) */}
+      <section aria-label="Receipt strip" className="bento-card p-4 sm:p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <LiquidGlassTabs
+              items={filterTabs}
+              activeId={queueFilter}
+              onTabChange={(id) => setQueueFilter(id as QueueFilter)}
+              ariaLabel="Filter sample strip"
+              tone="subtle"
+            />
+            {canUpload && (
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const file = e.dataTransfer.files[0];
+                  if (file) upload(file);
+                }}
+                className={`tactile inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border border-dashed px-4 text-[13.5px] font-semibold ${
+                  dragging
+                    ? "border-accent bg-accent-soft text-accent"
+                    : "border-line-strong bg-surface/80 text-ink hover:border-accent hover:text-accent"
+                }`}
+              >
+                <ImageUp size={15} className="shrink-0" aria-hidden="true" />
+                <span>Upload photo</span>
+              </button>
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -460,429 +505,397 @@ export function ScanReceipt({ samples }: { samples: Sample[] }) {
               }}
             />
           </div>
-        )}
 
-        <section
-          aria-label="Receipt queue"
-          className="glass-panel overflow-hidden rounded-xl"
-        >
-          <div className="border-b border-line px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[14.5px] font-semibold text-ink">
-                Receipts
-              </h2>
-              <div
-                role="radiogroup"
-                aria-label="Queue filter"
-                className="inline-flex rounded-md border border-line bg-sunken p-0.5 text-[12.5px]"
+          <div className="flex items-center gap-3">
+            {nextToReview && (
+              <Button
+                onClick={() => openSample(nextToReview.id)}
+                className="tabular"
               >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={queueFilter === "review"}
-                  onClick={() => setQueueFilter("review")}
-                  className={`tactile tabular rounded px-2 py-1 transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)] ${
-                    queueFilter === "review"
-                      ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-                      : "font-medium text-muted hover:text-ink"
-                  }`}
-                >
-                  Needs review ({reviewCount})
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={queueFilter === "all"}
-                  onClick={() => setQueueFilter("all")}
-                  className={`tactile rounded px-2 py-1 transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)] ${
-                    queueFilter === "all"
-                      ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-                      : "font-medium text-muted hover:text-ink"
-                  }`}
-                >
-                  All
-                </button>
-              </div>
-            </div>
-            {!canUpload && (
-              <p className="mt-1 text-[12px] text-muted">
-                100 sample receipts · pick any receipt to inspect or edit
-              </p>
+                <span>Next mismatch ({formatReceiptCode(nextToReview.id)})</span>
+                <ArrowRight size={14} className="shrink-0" aria-hidden="true" />
+              </Button>
             )}
-          </div>
-
-          {/* Compact horizontal queue strip on phones/tablets */}
-          <ul className="flex gap-2 overflow-x-auto px-3 py-2.5 lg:hidden">
-            {queueRows.map((sample) => {
-              const isSelected = current?.kind === "sample" && current.id === sample.id;
-              const state = sampleState(sample, decisions[sample.id]);
-              const isFlagged = state === "review" || state === "flagged";
-
-              return (
-                <li key={sample.id} className="shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openSample(sample.id)}
-                    aria-current={isSelected ? "true" : undefined}
-                    className={`tactile flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] ${
-                      isSelected
-                        ? "border-accent bg-sunken font-semibold text-ink"
-                        : "border-line bg-surface text-ink hover:border-line-strong"
-                    }`}
-                  >
-                    <span className="tabular text-[13px]">#{sample.id}</span>
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        isFlagged
-                          ? "bg-warn"
-                          : state === "approved"
-                            ? "bg-good"
-                            : "bg-muted/40"
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          {/* Full vertical queue rail on desktop */}
-          <ul className="hidden max-h-[calc(100vh-220px)] divide-y divide-line overflow-y-auto lg:block">
-            {queueRows.map((sample) => {
-              const isSelected = current?.kind === "sample" && current.id === sample.id;
-              const state = sampleState(sample, decisions[sample.id]);
-              const displayReceipt = decisions[sample.id]?.edited ?? sample.pred;
-              const totalText = displayReceipt?.total || "—";
-              const isFlagged = state === "review" || state === "flagged";
-
-              return (
-                <li key={sample.id}>
-                  <button
-                    type="button"
-                    onClick={() => openSample(sample.id)}
-                    aria-current={isSelected ? "true" : undefined}
-                    className={`tactile flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] ${
-                      isSelected
-                        ? "border-l-[3px] border-l-accent bg-sunken/85 pl-[11px]"
-                        : "hover:bg-sunken/50"
-                    }`}
-                  >
-                    <img
-                      src={`/data/${sample.image}`}
-                      alt=""
-                      width={32}
-                      height={44}
-                      loading="lazy"
-                      className="h-11 w-8 shrink-0 rounded border border-line object-cover object-top"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span
-                          className={`tabular text-[13.5px] ${
-                            isSelected ? "font-semibold text-ink" : "font-medium text-ink"
-                          }`}
-                        >
-                          Receipt #{sample.id}
-                        </span>
-                        <span className="tabular text-[13px] font-medium text-ink">
-                          {totalText}
-                        </span>
-                      </span>
-                      <span className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate text-[12px] font-medium text-muted">
-                          {firstItemLabel(sample)}
-                        </span>
-                        <span
-                          className={`shrink-0 text-[11.5px] font-semibold ${
-                            isFlagged
-                              ? "text-warn"
-                              : state === "approved"
-                                ? "text-good"
-                                : "text-muted"
-                          }`}
-                        >
-                          {state === "review"
-                            ? "Needs review"
-                            : state === "flagged"
-                              ? "Flagged"
-                              : state === "approved"
-                                ? "Approved"
-                                : "Balanced"}
-                        </span>
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="border-t border-line px-3.5 py-2.5">
             <Link
               href="/queue/"
-              className="tactile tabular flex items-center justify-between text-[13.5px] font-medium text-accent transition-[transform,color] duration-150 ease-[var(--ease-out)] hover:underline"
+              className="tactile hidden items-center gap-1 text-[13.5px] font-semibold text-accent hover:underline sm:inline-flex"
             >
-              <span>Open full inbox (100 receipts)</span>
+              <span>Full inbox</span>
               <ArrowRight size={14} className="shrink-0" aria-hidden="true" />
             </Link>
           </div>
-        </section>
-      </aside>
+        </div>
 
-      {/* Main working case */}
-      <div className="min-w-0">
-        {current && (
-          <>
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-3">
-                <h1 className="ts-title tabular text-[26px] text-ink sm:text-[30px]">
+        <ul className="scroll-fade-right flex gap-2.5 overflow-x-auto pb-1.5 pr-10">
+          {queueRows.map((sample) => {
+            const isSelected = current?.kind === "sample" && current.id === sample.id;
+            const state = sampleState(sample, decisions[sample.id]);
+            const displayReceipt = decisions[sample.id]?.edited ?? sample.pred;
+            const totalText = displayReceipt?.total || "—";
+            const isFlagged = state === "review" || state === "flagged";
+
+            return (
+              <li key={sample.id} className="shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openSample(sample.id)}
+                  aria-current={isSelected ? "true" : undefined}
+                  className={`tactile flex w-[212px] cursor-pointer items-center gap-3 rounded-2xl border p-2.5 text-left ${
+                    isSelected
+                      ? "border-accent bg-accent-soft/85 shadow-[0_4px_14px_rgba(29,78,216,0.12)]"
+                      : "border-line bg-surface/85 hover:border-line-strong hover:bg-surface"
+                  }`}
+                >
+                  <img
+                    src={`/data/${sample.image}`}
+                    alt=""
+                    width={34}
+                    height={46}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-11 w-8 shrink-0 rounded-lg border border-line object-cover object-top"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-1.5">
+                      <span className="tabular font-mono text-[12px] font-semibold text-ink">
+                        {formatReceiptCode(sample.id)}
+                      </span>
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          isFlagged
+                            ? "bg-warn"
+                            : state === "approved"
+                              ? "bg-good"
+                              : "bg-good/65"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span className="mt-0.5 block truncate text-[12px] text-muted">
+                      {firstItemLabel(sample)}
+                    </span>
+                    <span className="tabular mt-0.5 block text-[12.5px] font-semibold text-ink">
+                      {totalText}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {/* 12-column asymmetric Bento workspace */}
+      {current && (
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          {/* 5 cols: Photo inspection card */}
+          <Card
+            className="lg:col-span-5"
+            title={
+              <span className="inline-flex items-center gap-2.5">
+                <span className="tabular font-mono text-[14.5px] font-semibold text-ink">
                   {current.kind === "sample"
-                    ? `Receipt #${current.id}`
+                    ? formatReceiptCode(current.id)
                     : current.name}
-                </h1>
+                </span>
                 {currentDecision && (
                   <StatusText
                     tone={currentDecision.status === "approved" ? "good" : "warn"}
                   >
-                    {currentDecision.status === "approved"
-                      ? "Approved"
-                      : "Flagged"}
+                    {currentDecision.status === "approved" ? "Approved" : "Flagged"}
                   </StatusText>
                 )}
+              </span>
+            }
+            action={
+              <button
+                type="button"
+                onClick={() => setZoom((z) => !z)}
+                aria-pressed={zoom}
+                className="tactile inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 text-[12.5px] font-semibold text-ink hover:border-line-strong"
+              >
+                {zoom ? (
+                  <ZoomOut size={13} className="shrink-0" aria-hidden="true" />
+                ) : (
+                  <ZoomIn size={13} className="shrink-0" aria-hidden="true" />
+                )}
+                <span>{zoom ? "Fit" : "Zoom"}</span>
+              </button>
+            }
+          >
+            <div className="overflow-hidden rounded-2xl border border-line bg-sunken/70">
+              <div
+                className={`h-[440px] sm:h-[560px] lg:h-[620px] ${
+                  zoom
+                    ? "overflow-auto"
+                    : "flex items-center justify-center overflow-hidden p-3"
+                }`}
+              >
+                <ProgressiveImage
+                  src={safeImageSrc(current.src)}
+                  alt={
+                    current.kind === "sample"
+                      ? `Receipt ${formatReceiptCode(current.id)}`
+                      : `Uploaded receipt ${current.name}`
+                  }
+                  className={
+                    zoom
+                      ? "block w-[165%] max-w-none"
+                      : "max-h-full max-w-full rounded-lg object-contain"
+                  }
+                />
               </div>
-
-              {nextToReview && (
-                <Button
-                  onClick={() => openSample(nextToReview.id)}
-                  className="tabular"
-                >
-                  Next needing review (#{nextToReview.id})
-                  <ArrowRight size={15} className="shrink-0" aria-hidden="true" />
-                </Button>
-              )}
             </div>
+          </Card>
 
-            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-              <Card title="Receipt photo">
-                <div className="relative overflow-hidden rounded-lg border border-line bg-sunken">
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => !z)}
-                    aria-pressed={zoom}
-                    className="glass-chrome tactile absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-semibold text-ink transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out)] hover:border-line-strong"
-                  >
-                    {zoom ? (
-                      <ZoomOut size={14} className="shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ZoomIn size={14} className="shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{zoom ? "Fit" : "Zoom"}</span>
-                  </button>
-                  <div
-                    className={`h-[480px] sm:h-[580px] xl:h-[620px] ${
-                      zoom
-                        ? "overflow-auto"
-                        : "flex items-center justify-center overflow-hidden p-2"
-                    }`}
-                  >
-                    <img
-                      src={safeImageSrc(current.src)}
-                      alt={
-                        current.kind === "sample"
-                          ? `Sample receipt ${current.id}`
-                          : `Uploaded receipt ${current.name}`
-                      }
-                      className={
-                        zoom
-                          ? "block w-[165%] max-w-none"
-                          : "max-h-full max-w-full object-contain"
-                      }
-                    />
+          {/* 7 cols: Arithmetic checks + Extracted fields */}
+          <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
+            {busy ? (
+              <Card>
+                <div className="flex items-center gap-3 py-8">
+                  <LoaderCircle
+                    size={22}
+                    className="shrink-0 animate-spin text-accent"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="text-[15px] font-semibold text-ink">
+                      Reading receipt…
+                    </p>
+                    <p className="text-[13.5px] text-muted">
+                      Extracting line items and checking totals.
+                    </p>
                   </div>
                 </div>
               </Card>
-
-              <div className="flex min-w-0 flex-col gap-5">
-                {busy ? (
-                  <Card>
-                    <div className="flex items-center gap-3 py-6">
-                      <LoaderCircle
-                        size={22}
-                        className="shrink-0 animate-spin text-accent"
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <p className="text-[15.5px] font-semibold text-ink">
-                          Reading receipt…
-                        </p>
-                        <p className="text-[13.5px] text-muted">
-                          Extracting line items and totals from the photo.
-                        </p>
-                      </div>
-                    </div>
-                  </Card>
-                ) : error ? (
-                  <Card>
-                    <div className="flex items-start gap-3">
-                      <CircleAlert
-                        size={22}
-                        className="mt-0.5 shrink-0 text-warn"
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <p className="text-[15.5px] font-semibold text-ink">
-                          Could not read this photo
-                        </p>
-                        <p className="mt-0.5 text-[13.5px] text-muted">{error}</p>
-                      </div>
-                    </div>
-                  </Card>
-                ) : (
-                  reading && (
-                    <>
-                      <Card
-                        title="Arithmetic checks"
-                        action={
-                          checks.length === 0 ? (
-                            <StatusText tone="neutral">No rule applies</StatusText>
-                          ) : failedCount === 0 ? (
-                            <StatusText tone="good">Balanced</StatusText>
-                          ) : (
-                            <StatusText tone="warn" className="tabular">
-                              Needs review ({failedCount === 1 ? "1 mismatch" : `${failedCount} mismatches`})
-                            </StatusText>
+            ) : error ? (
+              <Card>
+                <div className="flex items-start gap-3">
+                  <CircleAlert
+                    size={20}
+                    className="mt-0.5 shrink-0 text-warn"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="text-[15px] font-semibold text-ink">
+                      Could not read this photo
+                    </p>
+                    <p className="mt-0.5 text-[13.5px] text-muted">{error}</p>
+                  </div>
+                </div>
+              </Card>
+            ) : (
+              reading && (
+                <>
+                  <Card
+                    title="Arithmetic checks"
+                    action={
+                      checks.length === 0 ? (
+                        <StatusText tone="neutral">No rule applies</StatusText>
+                      ) : failedCount === 0 ? (
+                        <StatusText tone="good">Balanced</StatusText>
+                      ) : (
+                        <StatusText tone="warn" className="tabular">
+                          Needs review (
+                          {failedCount === 1
+                            ? "1 mismatch"
+                            : `${failedCount} mismatches`}
                           )
-                        }
-                      >
-                        {checks.length === 0 ? (
-                          <div className="flex items-start gap-2.5 text-[13.5px] text-muted">
-                            <Info size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              This receipt does not print enough totals to cross-check automatically. Verify amounts against the photo.
-                            </span>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="mb-3 flex items-start gap-2.5">
-                              {failedCount === 0 ? (
-                                <CircleCheck
-                                  size={19}
-                                  className="mt-0.5 shrink-0 text-good"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <CircleAlert
-                                  size={19}
-                                  className="mt-0.5 shrink-0 text-warn"
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <p className="text-[14px] text-ink">
-                                {failedCount === 0
-                                  ? "Line items, subtotal, tax, and payment amounts agree. Edits recalculate live."
-                                  : "A printed amount does not balance. Compare the highlighted row with the photo and correct the field below."}
-                              </p>
-                            </div>
-                            <CheckList checks={checks} />
-                          </>
-                        )}
-                      </Card>
-
-                      <Card
-                        title="Extracted fields"
-                        action={
-                          hasUnsavedEdits ? (
-                            <button
-                              type="button"
-                              onClick={() => setReading(cloneReceipt(sessionBaseline))}
-                              className="tactile inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium text-accent transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-accent-soft"
-                            >
-                              <RotateCcw size={14} className="shrink-0" aria-hidden="true" />
-                              <span>Undo edits</span>
-                            </button>
-                          ) : differsFromScan ? (
-                            <button
-                              type="button"
-                              onClick={resetToScan}
-                              className="tactile inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-sunken hover:text-ink"
-                            >
-                              <RotateCcw size={14} className="shrink-0" aria-hidden="true" />
-                              <span>Reset to original scan</span>
-                            </button>
-                          ) : null
-                        }
-                      >
-                        <ReceiptFields value={reading} update={updateReading} />
-                      </Card>
-
-                      <div className="flex flex-wrap items-center gap-3">
-                        {current.kind === "sample" ? (
-                          <>
-                            <Button
-                              tone="primary"
-                              onClick={() => recordDecision("approved")}
-                            >
-                              <Check size={16} className="shrink-0" aria-hidden="true" />
-                              Approve receipt
-                            </Button>
-                            <Button
-                              tone={failedCount > 0 ? "warn" : "secondary"}
-                              onClick={() => recordDecision("review")}
-                            >
-                              <Flag size={15} className="shrink-0" aria-hidden="true" />
-                              Flag for review
-                            </Button>
-                            <Button onClick={downloadCsv}>
-                              <Download size={15} className="shrink-0" aria-hidden="true" />
-                              Export CSV
-                            </Button>
-                          </>
-                        ) : (
-                          <Button tone="primary" onClick={downloadCsv}>
-                            <Download size={16} className="shrink-0" aria-hidden="true" />
-                            Export CSV
-                          </Button>
-                        )}
-
-                        {notice && (
-                          <span
-                            role="status"
-                            aria-live="polite"
-                            className={`inline-flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-[13.5px] font-medium ${
-                              notice.tone === "warn"
-                                ? "border-warn-line bg-warn-soft text-warn"
-                                : "border-good-line bg-good-soft text-good"
-                            }`}
-                          >
-                            <span>{notice.text}</span>
-                            <button
-                              type="button"
-                              onClick={undoDecision}
-                              className="tactile rounded px-1 py-0.5 font-semibold text-ink underline underline-offset-2 transition-[transform,color] duration-150 ease-[var(--ease-out)] hover:text-accent"
-                            >
-                              Undo
-                            </button>
-                          </span>
-                        )}
+                        </StatusText>
+                      )
+                    }
+                  >
+                    {checks.length === 0 ? (
+                      <div className="flex items-start gap-2.5 text-[13.5px] text-muted">
+                        <Info
+                          size={17}
+                          className="mt-0.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          Not enough printed totals to cross-check automatically. Verify amounts against the photo.
+                        </span>
                       </div>
+                    ) : (
+                      <>
+                        {/* Segmented proportion bar */}
+                        <div className="mb-3.5 flex h-2 w-full overflow-hidden rounded-full bg-sunken">
+                          {passedCount > 0 && (
+                            <div
+                              style={{
+                                width: `${(passedCount / checks.length) * 100}%`,
+                              }}
+                              className="bg-good transition-[width] duration-300 ease-[var(--ease-out)]"
+                            />
+                          )}
+                          {failedCount > 0 && (
+                            <div
+                              style={{
+                                width: `${(failedCount / checks.length) * 100}%`,
+                              }}
+                              className="bg-warn transition-[width] duration-300 ease-[var(--ease-out)]"
+                            />
+                          )}
+                        </div>
 
-                      <p className="tabular text-[12.5px] text-muted">
-                        {current.kind === "sample"
-                          ? "Sample receipt showing saved extraction output. Edits and approvals stay in this browser."
-                          : seconds !== null
-                            ? `Extracted in ${seconds} s.`
-                            : ""}{" "}
-                        Always check names and figures against the receipt photo before exporting.
-                      </p>
-                    </>
-                  )
-                )}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
+                        <div className="mb-3 flex items-start gap-2.5">
+                          {failedCount === 0 ? (
+                            <CircleCheck
+                              size={18}
+                              className="mt-0.5 shrink-0 text-good"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <CircleAlert
+                              size={18}
+                              className="mt-0.5 shrink-0 text-warn"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <p className="text-[13.5px] text-ink">
+                            {failedCount === 0
+                              ? "Line items, subtotal, tax, and payment amounts agree."
+                              : "A printed amount does not balance. Edit the highlighted value below to recalculate live."}
+                          </p>
+                        </div>
+
+                        <CheckList checks={checks} />
+                      </>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Extracted fields"
+                    action={
+                      hasUnsavedEdits ? (
+                        <button
+                          type="button"
+                          onClick={() => setReading(cloneReceipt(sessionBaseline))}
+                          className="tactile inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-semibold text-accent hover:bg-accent-soft"
+                        >
+                          <RotateCcw size={13} className="shrink-0" aria-hidden="true" />
+                          <span>Undo edits</span>
+                        </button>
+                      ) : differsFromScan ? (
+                        <button
+                          type="button"
+                          onClick={resetToScan}
+                          className="tactile inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium text-muted hover:bg-sunken hover:text-ink"
+                        >
+                          <RotateCcw size={13} className="shrink-0" aria-hidden="true" />
+                          <span>Reset scan</span>
+                        </button>
+                      ) : seconds !== null ? (
+                        <span className="tabular text-[12.5px] text-muted">
+                          {seconds} s
+                        </span>
+                      ) : null
+                    }
+                  >
+                    <ReceiptFields value={reading} update={updateReading} />
+
+                    <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-line pt-4">
+                      {current.kind === "sample" ? (
+                        <>
+                          <Button
+                            tone="primary"
+                            onClick={() => recordDecision("approved")}
+                          >
+                            {saveFeedback?.action === "approved" &&
+                            saveFeedback.phase === "saving" ? (
+                              <>
+                                <LoaderCircle
+                                  size={15}
+                                  className="shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                <span>Saving…</span>
+                              </>
+                            ) : saveFeedback?.action === "approved" &&
+                              saveFeedback.phase === "saved" ? (
+                              <>
+                                <Check size={15} className="shrink-0" aria-hidden="true" />
+                                <span>Saved</span>
+                              </>
+                            ) : (
+                              <>
+                                <Check size={15} className="shrink-0" aria-hidden="true" />
+                                <span>Approve receipt</span>
+                              </>
+                            )}
+                          </Button>
+
+                          <Button
+                            tone={failedCount > 0 ? "warn" : "secondary"}
+                            onClick={() => recordDecision("review")}
+                          >
+                            {saveFeedback?.action === "review" &&
+                            saveFeedback.phase === "saving" ? (
+                              <>
+                                <LoaderCircle
+                                  size={14}
+                                  className="shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                <span>Saving…</span>
+                              </>
+                            ) : saveFeedback?.action === "review" &&
+                              saveFeedback.phase === "saved" ? (
+                              <>
+                                <Check size={14} className="shrink-0" aria-hidden="true" />
+                                <span>Saved</span>
+                              </>
+                            ) : (
+                              <>
+                                <Flag size={14} className="shrink-0" aria-hidden="true" />
+                                <span>Flag for review</span>
+                              </>
+                            )}
+                          </Button>
+
+                          <Button onClick={downloadCsv} className="ml-auto">
+                            <Download size={14} className="shrink-0" aria-hidden="true" />
+                            <span>Export CSV</span>
+                          </Button>
+                        </>
+                      ) : (
+                        <Button tone="primary" onClick={downloadCsv}>
+                          <Download size={15} className="shrink-0" aria-hidden="true" />
+                          <span>Export CSV</span>
+                        </Button>
+                      )}
+                    </div>
+                  </Card>
+                </>
+              )
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Undo Toast */}
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="glass-toast fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full px-4 py-2.5 text-[13.5px] font-medium text-ink"
+        >
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              notice.tone === "warn" ? "bg-warn" : "bg-good"
+            }`}
+            aria-hidden="true"
+          />
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={undoDecision}
+            className="tactile cursor-pointer rounded-full bg-accent-soft px-2.5 py-0.5 text-[12.5px] font-semibold text-accent hover:bg-accent-fill hover:text-white"
+          >
+            Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

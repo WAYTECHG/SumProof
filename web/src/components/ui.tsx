@@ -1,5 +1,9 @@
 import Link from "next/link";
 
+export function formatReceiptCode(id: number): string {
+  return `RCPT-${String(id).padStart(4, "0")}`;
+}
+
 export function Card({
   title,
   action,
@@ -14,13 +18,11 @@ export function Card({
   bodyClassName?: string;
 }) {
   return (
-    <section
-      className={`glass-panel min-w-0 rounded-xl p-4 sm:p-5 ${className}`}
-    >
+    <section className={`bento-card min-w-0 p-5 sm:p-6 ${className}`}>
       {(title || action) && (
-        <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
           {title && (
-            <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
+            <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-ink">
               {title}
             </h2>
           )}
@@ -31,39 +33,6 @@ export function Card({
       )}
       <div className={bodyClassName}>{children}</div>
     </section>
-  );
-}
-
-export function PageHead({
-  title,
-  description,
-  right,
-  children,
-}: {
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  right?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="mb-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="ts-title text-[26px] text-ink sm:text-[30px]">
-            {title}
-          </h1>
-          {description && (
-            <p className="mt-1.5 max-w-[65ch] text-[15px] leading-[1.55] text-muted">
-              {description}
-            </p>
-          )}
-        </div>
-        {right && (
-          <div className="flex flex-wrap items-center gap-2.5">{right}</div>
-        )}
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -94,7 +63,7 @@ export function StatusText({
   const style = STATUS_STYLES[tone];
   return (
     <span
-      className={`inline-flex items-center gap-2 whitespace-nowrap text-[13.5px] font-medium ${style.text} ${className}`}
+      className={`inline-flex items-center gap-2 whitespace-nowrap text-[13px] font-semibold ${style.text} ${className}`}
     >
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${style.dot}`}
@@ -102,46 +71,6 @@ export function StatusText({
       />
       {children}
     </span>
-  );
-}
-
-export function Segmented<T extends string>({
-  options,
-  value,
-  onChange,
-  label,
-}: {
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-  label: string;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="inline-flex flex-wrap gap-1 rounded-lg border border-line bg-sunken/85 p-1"
-    >
-      {options.map((option) => {
-        const selected = value === option.value;
-        const stateCls = selected
-          ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(18,28,45,0.08)]"
-          : "font-[480] text-muted hover:text-ink";
-
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onChange(option.value)}
-            className={`tactile tabular rounded-md px-3 py-1.5 text-[13.5px] transition-[transform,background-color,color] duration-150 ${stateCls}`}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -184,12 +113,11 @@ export function Button({
   const toneCls =
     tone === "warn"
       ? "border border-warn-line bg-warn-soft text-warn hover:border-warn"
-      : "border border-line bg-surface text-ink hover:border-line-strong hover:bg-sunken/70";
+      : "border border-line bg-surface/90 text-ink hover:border-line-strong hover:bg-sunken";
 
   const buttonCls = [
-    "tactile inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-4 py-2",
-    "text-[14.5px] font-medium",
-    "transition-[transform,background-color,border-color,color] duration-150",
+    "tactile inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2",
+    "text-[14px] font-medium",
     "disabled:cursor-not-allowed disabled:opacity-50",
     toneCls,
     className,
