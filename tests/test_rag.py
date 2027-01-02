@@ -4,7 +4,7 @@ import pytest
 
 from sumproof.rag import index as fx
 from sumproof.rag.financebench import build_router, parse_doc_name, score
-from sumproof.rag.fusion import rrf, tokenize
+from sumproof.rag.fusion import SparseBM25, rrf, tokenize
 from sumproof.rag.pgstore import doc_meta
 
 DOCS = ["3M_2018_10K", "3M_2022_10K", "3M_2023Q2_10Q", "JPMORGAN_2021Q1_10Q", "JPMORGAN_2022_10K",
@@ -103,3 +103,30 @@ def test_id_filter_restricts_results_to_routed_pages(vectors):
 def test_hnsw_finds_the_nearest_neighbour(vectors):
     hnsw = fx.build(vectors, "hnsw")
     assert fx.search(hnsw, vectors[42], 5, ef_search=64)[0] == 42
+
+
+def test_search_batch_matches_single_search(vectors):
+    flat = fx.build(vectors, "flat")
+    queries = vectors[:5] + 0.05
+    expected = [fx.search(flat, qv, 10) for qv in queries]
+    assert fx.search_batch(flat, queries, 10) == expected
+
+
+def test_sparse_bm25_matches_rank_bm25():
+    from rank_bm25 import BM25Okapi
+
+    docs = [
+        tokenize("3M capital expenditure was 1,577 million in FY2018"),
+        tokenize("Apple revenue grew 12 percent in FY2022"),
+        tokenize("Operating income and capital expenditure for 3M"),
+        tokenize("Cash flow from operations and dividends paid"),
+    ]
+    ref = BM25Okapi(docs)
+    fast = SparseBM25(docs)
+    for query in ("3M capital expenditure", "revenue FY2022", "unseen token"):
+        q_toks = tokenize(query)
+        ref_scores = ref.get_scores(q_toks)
+        fast_scores = fast.get_scores(q_toks)
+        assert np.allclose(fast_scores, ref_scores, atol=1e-12)
+        expected_top = [int(i) for i in np.lexsort((np.arange(len(docs)), -ref_scores))[:3]]
+        assert fast.top_k(q_toks, 3) == expected_top

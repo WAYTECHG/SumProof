@@ -1,7 +1,9 @@
 """Measure the agent: task success with exact answers, and what the calculate tool adds.
 
-  python -m sumproof.agent.eval run [--conditions agent,agent_nocalc] [--limit N]
+  python -m sumproof.agent.eval run [--conditions agent,agent_nocalc] [--group finance] [--limit N]
+  python -m sumproof.agent.eval run --conditions agent_think --group finance    # the thinking agent
   python -m sumproof.agent.eval report
+  python -m sumproof.agent.eval export     # web/public/data/agent.json for the website's agent replay
 
 Tasks (fixed, no randomness at run time):
   receipts  22 questions over the 100 test receipts whose answers come straight from the saved
@@ -10,7 +12,10 @@ Tasks (fixed, no randomness at run time):
             (the stated figure within 1% of the analysts' answer)
 
 Conditions: agent (all tools) and agent_nocalc (the calculate tool removed): the difference is the
-calculator's contribution. Runs append to results/agent_runs.jsonl and resume where they stopped.
+calculator's contribution. agent_think: all tools, and the model reasons before each step (up to
+THINK_BUDGET tokens per step, see agent.py). Runs append to results/agent_runs.jsonl after every
+question, so Ctrl+C at any time loses at most the question in progress; run the same command again to
+resume where it stopped.
 """
 
 from __future__ import annotations
@@ -27,7 +32,8 @@ from ..receipts.amounts import parse_amount
 RUNS = Path("results/agent_runs.jsonl")
 SUMMARY = Path("results/agent_eval.json")
 RECEIPTS = Path("web/public/data/receipts.json")
-CONDITIONS = {"agent": set(), "agent_nocalc": {"calculate"}}
+CONDITIONS = {"agent": set(), "agent_nocalc": {"calculate"}, "agent_think": set()}
+THINKING = {"agent_think"}
 
 
 # ---------- tasks ----------
@@ -77,9 +83,9 @@ def grade(task: dict, answer: str) -> bool:
         m = re.match(r"\W*(yes|no)\b", answer.strip(), re.I)
         return bool(m) and (m.group(1).lower() == "yes") == exp
     if kind == "ids":
-        # Small integers that are not part of a bigger number: a list comma ("0, 12") or a final period is fine,
-        # but "1,234" or "2.5" is one number, not several ids.
-        found = {int(v) for v in re.findall(r"(?<!\d)(?<!\d[.,])\d{1,2}(?!\d|[.,]\d)", answer)}
+        # Small integers that are not part of a bigger number or a leading count ("10 receipts").
+        cleaned = re.sub(r"\b\d{1,2}\s+receipts?\b", " ", answer, flags=re.I)
+        found = {int(v) for v in re.findall(r"(?<!\d)(?<!\d[.,])\d{1,2}(?!\d|[.,]\d)", cleaned)}
         return found == set(exp)
     nums = stated_numbers(answer) or numbers(answer)
     return any(abs(v - exp) <= max(0.01 * abs(exp), 0.5) for v in nums)
@@ -91,33 +97,67 @@ def _load(path: Path) -> list[dict]:
     return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()] if path.exists() else []
 
 
-async def run(conditions: list[str], limit: int | None) -> None:
+VALID_GROUPS = ("receipts", "finance")
+
+
+async def run(conditions: list[str], limit: int | None, groups: list[str]) -> None:
     from mcp import Client
+    from ollama import AsyncClient
 
-    from .agent import ask, server_params
+    from .agent import ask, ollama_tools, server_params
 
-    tasks = receipt_tasks() + finance_tasks()
-    if limit:
-        tasks = [t for t in tasks if t["group"] == "receipts"][:limit] + [t for t in tasks if t["group"] == "finance"][:limit]
+    unknown = set(conditions) - set(CONDITIONS)
+    if unknown:
+        raise SystemExit(f"unknown condition(s) {sorted(unknown)}; choose from {list(CONDITIONS)}")
+    unknown_groups = set(groups) - set(VALID_GROUPS)
+    if unknown_groups:
+        raise SystemExit(f"unknown group(s) {sorted(unknown_groups)}; choose from {list(VALID_GROUPS)}")
+
+    tasks: list[dict] = []
+    if "receipts" in groups:
+        tasks.extend(receipt_tasks())
+    if "finance" in groups:
+        tasks.extend(finance_tasks())
+    if limit is not None:
+        tasks = [t for g in groups for t in [x for x in tasks if x["group"] == g][:limit]]
     done = {(r["task"], r["condition"]) for r in _load(RUNS)}
     todo = [(c, t) for c in conditions for t in tasks if (t["id"], c) not in done]
-    print(f"{len(todo)} agent runs to do ({len(done)} done)", flush=True)
+    print(f"{len(todo)} agent runs to do ({len(done)} already saved; Ctrl+C to stop, same command to resume)", flush=True)
+    secs = 0.0
+    llm = AsyncClient()
     async with Client(server_params(), read_timeout_seconds=600) as client:
+        listed = await client.list_tools()
+        tools_by_cond = {cond: ollama_tools(listed, CONDITIONS[cond]) for cond in conditions}
         for n, (cond, task) in enumerate(todo, 1):
-            out = await ask(client, task["q"], exclude=CONDITIONS[cond])
+            out = await ask(
+                client,
+                task["q"],
+                exclude=CONDITIONS[cond],
+                think=cond in THINKING,
+                llm=llm,
+                tools=tools_by_cond[cond],
+            )
             ok = grade(task, out["answer"])
             rec = {"task": task["id"], "group": task["group"], "condition": cond, "correct": ok, "answer": out["answer"],
                    "tools": [c["tool"] for c in out["calls"]], "calls": out["calls"], "seconds": out["seconds"]}
+            rec |= {k: out[k] for k in ("tokens", "forced", "stopped") if k in out}
             with RUNS.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            print(f"{n}/{len(todo)} {cond} {task['id']}: {'OK ' if ok else 'BAD'} {len(out['calls'])} calls {out['seconds']}s | "
-                  f"{out['answer'][:80]!r}", flush=True)
+            secs += out["seconds"]
+            left = (len(todo) - n) * secs / n / 60
+            think = f" {out['tokens']} tok, {out['forced']} forced" if "tokens" in out else ""
+            print(f"{n}/{len(todo)} {cond} {task['id']}: {'OK ' if ok else 'BAD'} {len(out['calls'])} calls {out['seconds']}s{think} "
+                  f"(~{left:.0f} min left) | {out['answer'][:80]!r}", flush=True)
 
 
 def report() -> None:
     # Grade again from the saved answers, so a fix to the grading rules needs no new agent runs.
     tasks = {t["id"]: t for t in receipt_tasks() + finance_tasks()}
-    runs = [{**r, "correct": grade(tasks[r["task"]], r["answer"])} for r in _load(RUNS)]
+    # Keep the latest saved record per (task, condition) so resumed duplicates are not double-counted.
+    latest: dict[tuple[str, str], dict] = {}
+    for r in _load(RUNS):
+        latest[(r["task"], r["condition"])] = r
+    runs = [{**r, "correct": grade(tasks[r["task"]], r["answer"])} for r in latest.values()]
     out: dict = {"model": "qwen3.5:4b (Ollama)", "conditions": {}}
     for cond in CONDITIONS:
         rs = [r for r in runs if r["condition"] == cond]
@@ -131,6 +171,9 @@ def report() -> None:
                               "tool_calls_mean": round(sum(len(r["tools"]) for r in g) / len(g), 2),
                               "used_calculate": round(sum("calculate" in r["tools"] for r in g) / len(g), 3),
                               "seconds_mean": round(sum(r["seconds"] for r in g) / len(g), 1)}
+                if cond in THINKING:
+                    row[group] |= {"tokens_mean": round(sum(r.get("tokens", 0) for r in g) / len(g)),
+                                   "tasks_with_forced_step": sum(bool(r.get("forced")) for r in g)}
         out["conditions"][cond] = row
     SUMMARY.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(f"{'condition':<14}{'group':<10}{'tasks':>6}{'success':>9}{'calls':>7}{'calc used':>10}{'s/task':>8}")
@@ -140,14 +183,47 @@ def report() -> None:
     print(f"saved {SUMMARY}")
 
 
+def export() -> None:
+    """Write web/public/data/agent.json: every saved run, re-graded with the rules above, for the web replay."""
+    tasks = receipt_tasks() + finance_tasks()
+    task_by_id = {t["id"]: t for t in tasks}
+    by_task: dict[str, dict] = {}
+    for r in _load(RUNS):
+        task = task_by_id[r["task"]]
+        by_task.setdefault(r["task"], {})[r["condition"]] = {
+            "correct": grade(task, r["answer"]), "answer": r["answer"], "seconds": r["seconds"],
+            # The log keeps the first 300 characters of each tool result; the model itself saw up to TOOL_CHARS.
+            "calls": [{"tool": c["tool"], "args": c["args"], "result": c["result"]} for c in r["calls"]],
+            **{k: r[k] for k in ("tokens", "forced") if k in r},
+        }
+    out = []
+    for t in tasks:
+        if t["id"] not in by_task:
+            continue
+        exp = t["expected"]
+        item = {"id": t["id"], "group": t["group"], "q": t["q"], "kind": t["kind"],
+                "expected": exp if isinstance(exp, (str, bool, list)) else round(float(exp), 2),
+                "runs": by_task[t["id"]]}
+        if t["group"] == "finance":
+            item["i"] = int(t["i"])
+        out.append(item)
+    path = Path("web/public/data/agent.json")
+    path.write_text(json.dumps({"model": "qwen3.5:4b (Ollama)", "tasks": out}, ensure_ascii=False), encoding="utf-8")
+    n = sum(len(t["runs"]) for t in out)
+    print(f"saved {path}: {len(out)} tasks, {n} runs, {path.stat().st_size / 1e3:.0f} KB")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["run", "report"])
-    ap.add_argument("--conditions", default=",".join(CONDITIONS))
+    ap.add_argument("step", choices=["run", "report", "export"])
+    ap.add_argument("--conditions", default="agent,agent_nocalc", help=f"comma-separated, from {list(CONDITIONS)}")
+    ap.add_argument("--group", default="receipts,finance", help="receipts, finance, or both (comma-separated)")
     ap.add_argument("--limit", type=int, default=None, help="first N tasks of each group (smoke test)")
     a = ap.parse_args()
     if a.step == "run":
-        asyncio.run(run([c for c in a.conditions.split(",") if c], a.limit))
+        asyncio.run(run([c for c in a.conditions.split(",") if c], a.limit, [g for g in a.group.split(",") if g]))
+    elif a.step == "export":
+        export()
     else:
         report()
 

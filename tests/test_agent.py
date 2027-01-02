@@ -15,8 +15,10 @@ def test_calculate_is_exact_and_safe():
     assert tools.calculate("1,577 + $2,000") == 3577.0  # commas and $ are ignored
     assert tools.calculate("round(24873 - 16135, 0)") == 8738.0
     assert tools.calculate("-(3) ** 2") == -9.0
-    for bad in ("__import__('os').system('dir')", "open('x')", "x + 1", "2 ** 1000", "[1, 2]"):
-        with pytest.raises((ValueError, SyntaxError)):
+    assert tools.calculate("min(100,200)") == 100.0
+    assert tools.calculate("min(1,500, 2,500)") == 1500.0
+    for bad in ("__import__('os').system('dir')", "open('x')", "x + 1", "2 ** 1000", "[1, 2]", "True + 1"):
+        with pytest.raises((ValueError, SyntaxError, TypeError)):
             tools.calculate(bad)
 
 
@@ -70,5 +72,12 @@ def test_grading_and_task_set():
     assert not grade({"kind": "ids", "expected": [0, 12]}, "Receipt 12 needs review.")
     ids = [0, 12, 14, 31, 33, 48, 61, 63, 70, 99]  # a real agent answer the first grader rejected
     assert grade({"kind": "ids", "expected": ids}, "Receipts needing review: 0, 12, 14, 31, 33, 48, 61, 63, 70, 99.")
+    assert grade({"kind": "ids", "expected": [0, 12]}, "There are 2 receipts needing review: 0, 12.")
     assert grade({"kind": "ids", "expected": [12]}, "Receipt 12 has a total of 1,234.")  # 1,234 is not ids 1 and 234
     assert grade({"kind": "reference", "expected": "$1577.00"}, "3M's FY2018 capex was $1,577 million.\nSource: 3M 2018 10K, page 60")
+
+
+def test_read_filing_page_does_not_load_models():
+    page = tools.read_filing_page(0)
+    assert page["page_id"] == 0 and page["page"] >= 1 and isinstance(page["text"], str)
+    assert tools._search is None

@@ -46,12 +46,17 @@ def test_refusals_and_citations():
     assert parse_citations("Capex was $1,577 million [1].\nSource: [2], [3]") == [2, 3]
     assert parse_citations("Capex was $1,577 million [1].") == [1]
     assert parse_citations("Capex was $1,577 million on page 60.\nSource: 1") == [1]
+    assert parse_citations("Capex was $1,577M.\nSource: [1] 3M 2018 10K, page 60") == [1]
+    assert parse_citations("Capex was $1,577M.\nSource: 3M 2018 10K, page 60") == []
 
 
 def test_numbers_and_numeric_match():
     assert numbers("$1,577.00") == [1577.0]
     assert numbers("about $1.6 billion") == [1600.0]
     assert numbers("(123)") == [-123.0]
+    assert numbers("(123.4) million") == [-123.4]
+    assert numbers("(123)%") == [-123.0]
+    assert numeric_match("The change was 0%.", "0%") is True
     assert numeric_match("Capex was $1,577 million.", "$1577.00") is True
     assert numeric_match("Capex was $1.577 billion.", "$1577.00") is True
     assert numeric_match("Capex was $1.9 billion.", "$1577.00") is False

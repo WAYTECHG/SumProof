@@ -55,3 +55,16 @@ def search(index: faiss.Index, query: np.ndarray, k: int, allowed_ids: np.ndarra
         params = faiss.SearchParameters(sel=selector)
     _, ids = index.search(q, k, params=params)
     return [int(i) for i in ids[0] if i >= 0]
+
+
+def search_batch(index: faiss.Index, queries: np.ndarray, k: int, ef_search: int | None = None) -> list[list[int]]:
+    """Top-k page ids for a batch of queries in one BLAS pass over the index."""
+    q = np.ascontiguousarray(queries, dtype=np.float32)
+    params = None
+    if isinstance(index, faiss.IndexHNSWFlat):
+        params = faiss.SearchParametersHNSW(efSearch=ef_search or 64)
+    _, ids = index.search(q, k, params=params)
+    results: list[list[int]] = []
+    for row in ids:
+        results.append([int(i) for i in row if i >= 0])
+    return results

@@ -12,7 +12,7 @@ DATASET_ID = "naver-clova-ix/cord-v2"
 def load_split(split: str, limit: int | None = None):
     """Yield (PIL image, gold Receipt) pairs for a CORD split."""
     ds = load_dataset(DATASET_ID, split=split)
-    if limit:
+    if limit is not None:
         ds = ds.select(range(min(limit, len(ds))))
     for row in ds:
         yield row["image"].convert("RGB"), from_cord(row["ground_truth"])
@@ -28,7 +28,7 @@ class LazySplit:
 
     def __init__(self, split: str, limit: int | None = None):
         ds = load_dataset(DATASET_ID, split=split)
-        self.ds = ds.select(range(min(limit, len(ds)))) if limit else ds
+        self.ds = ds.select(range(min(limit, len(ds)))) if limit is not None else ds
 
     def __len__(self) -> int:
         return len(self.ds)
@@ -47,5 +47,6 @@ def gold_consistency_rate(split: str = "test") -> float:
     """
     from .consistency import check
 
-    golds: list[Receipt] = [g for _, g in load_split(split)]
+    ds = load_dataset(DATASET_ID, split=split)
+    golds: list[Receipt] = [from_cord(gt) for gt in ds["ground_truth"]]
     return sum(check(g).consistent for g in golds) / len(golds)

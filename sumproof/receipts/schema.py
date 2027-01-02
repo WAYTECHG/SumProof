@@ -37,6 +37,7 @@ class Item(BaseModel):
 
 class Receipt(BaseModel):
     _coerce = field_validator(*SUMMARY_FIELDS, mode="before")(lambda cls, v: _to_text(v))
+    _coerce_items = field_validator("items", mode="before")(lambda cls, v: [] if v is None else v)
 
     items: list[Item] = Field(default_factory=list)
     subtotal: str | None = None
@@ -113,10 +114,13 @@ def from_cord(ground_truth: str | dict) -> Receipt:
 def parse_model_output(text: str) -> Receipt | None:
     """Pull the first JSON object out of model output; None if it is not valid."""
     start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
+    if start == -1:
         return None
+    decoder = json.JSONDecoder()
     try:
-        return Receipt.model_validate(json.loads(text[start : end + 1]))
+        parsed, _ = decoder.raw_decode(text, start)
+        if not isinstance(parsed, dict):
+            return None
+        return Receipt.model_validate(parsed)
     except (json.JSONDecodeError, ValueError):
         return None

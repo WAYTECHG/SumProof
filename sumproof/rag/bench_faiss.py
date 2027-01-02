@@ -25,9 +25,18 @@ EF_SEARCH = (16, 32, 64, 128, 256)
 
 
 def timed_search(index, queries, k, repeats=20, **kw):
+    fx.search(index, queries[0], k, **kw)  # warmup
     t0 = time.perf_counter()
     for _ in range(repeats):
         results = [fx.search(index, qv, k, **kw) for qv in queries]
+    return results, (time.perf_counter() - t0) / (repeats * len(queries)) * 1000
+
+
+def timed_batch_search(index, queries, k, repeats=20, **kw):
+    fx.search_batch(index, queries, k, **kw)  # warmup
+    t0 = time.perf_counter()
+    for _ in range(repeats):
+        results = fx.search_batch(index, queries, k, **kw)
     return results, (time.perf_counter() - t0) / (repeats * len(queries)) * 1000
 
 
@@ -60,12 +69,18 @@ def main() -> None:
             same_routed += np_routed == fx_routed
         else:
             same_routed += 1
-    print(f"FAISS flat == NumPy: top-50 identical for {same_plain}/150 queries, routed top-20 identical for {same_routed}/150")
+    n_queries = len(q)
+    print(f"FAISS flat == NumPy: top-50 identical for {same_plain}/{n_queries} queries, routed top-20 identical for {same_routed}/{n_queries}")
 
     # ---- 2. exact vs HNSW ----
     flat_res, flat_ms = timed_search(flat, query_vecs, 10)
-    rows = [{"index": "IndexFlatIP (exact)", "efSearch": None, "ms_per_query": round(flat_ms, 3),
-             "overlap@10_vs_exact": 1.0, "recall@5_gold": round(recall_at(flat_res, golds, 5), 3)}]
+    _, flat_batch_ms = timed_batch_search(flat, query_vecs, 10)
+    rows = [
+        {"index": "IndexFlatIP (exact)", "efSearch": None, "ms_per_query": round(flat_ms, 3),
+         "overlap@10_vs_exact": 1.0, "recall@5_gold": round(recall_at(flat_res, golds, 5), 3)},
+        {"index": "IndexFlatIP (batched)", "efSearch": None, "ms_per_query": round(flat_batch_ms, 3),
+         "overlap@10_vs_exact": 1.0, "recall@5_gold": round(recall_at(flat_res, golds, 5), 3)},
+    ]
 
     t0 = time.perf_counter()
     hnsw = fx.build(page_vecs, "hnsw")
@@ -77,7 +92,7 @@ def main() -> None:
                      "overlap@10_vs_exact": round(float(overlap), 3), "recall@5_gold": round(recall_at(res, golds, 5), 3)})
 
     out = {"n_vectors": len(page_vecs), "dim": int(page_vecs.shape[1]), "hnsw_build_seconds": round(build_s, 1),
-           "equivalence": {"top50_identical": same_plain, "routed_top20_identical": same_routed, "n": 150},
+           "equivalence": {"top50_identical": same_plain, "routed_top20_identical": same_routed, "n": n_queries},
            "benchmark": rows}
     Path("results").mkdir(exist_ok=True)
     Path("results/faiss_benchmark.json").write_text(json.dumps(out, indent=1), encoding="utf-8")

@@ -30,6 +30,10 @@ def test_parse_amount_formats():
     assert parse_amount("60.000") == 60000
     assert parse_amount("5.455") == 5455
     assert parse_amount("-60.000") == -60000
+    assert parse_amount("Rp -5.000") == -5000
+    assert parse_amount("$ -10.50") == -10.5
+    assert parse_amount("1\u00a0000") == 1000
+    assert parse_amount("1\t000") == 1000
     assert parse_amount("1,234.50") == 1234.5
     assert parse_amount("Rp 17.500") == 17500
     assert parse_amount("2.00") == 2.0
@@ -103,3 +107,78 @@ def test_parser_accepts_unquoted_numbers_and_blank_fields():
     assert r.items[0].qty == "1" and r.items[0].amount == "46000"
     assert r.total == "91000" and r.card is None
     assert r.tax == "0"  # an invented zero is kept, so it still counts as an error
+    trailing = parse_model_output('{"total": "10"} note: {checked}')
+    assert trailing is not None and trailing.total == "10"
+    null_items = parse_model_output('{"items": null, "total": "10"}')
+    assert null_items is not None and null_items.items == [] and null_items.total == "10"
+
+
+def test_stream_logprob_matches_sequence_logprob():
+    import torch
+    from transformers import GPT2Config, GPT2LMHeadModel, LogitsProcessorList
+
+    from sumproof.receipts.vlm import _StreamLogProb, sequence_logprob
+
+    torch.manual_seed(0)
+    cfg = GPT2Config(vocab_size=32, n_positions=64, n_embd=32, n_layer=2, n_head=2)
+    model = GPT2LMHeadModel(cfg).eval()
+    eos_id = 31
+    pad_id = 0
+    prompt = torch.tensor([[1, 2, 3, 4]])
+    inputs = {"input_ids": prompt, "attention_mask": torch.ones_like(prompt)}
+    prompt_len = prompt.shape[1]
+
+    for gen_kw in (
+        dict(do_sample=False, num_return_sequences=1),
+        dict(do_sample=True, temperature=0.7, top_p=0.95, num_return_sequences=4),
+    ):
+        tracker = _StreamLogProb(eos_token_id=eos_id)
+        with torch.inference_mode():
+            seqs = model.generate(
+                **inputs,
+                max_new_tokens=10,
+                eos_token_id=eos_id,
+                pad_token_id=pad_id,
+                logits_processor=LogitsProcessorList([tracker]),
+                **gen_kw,
+            )
+            streamed = tracker.finalize(seqs[:, -1])
+            for seq, lp in zip(seqs, streamed):
+                gen = seq[prompt_len:]
+                if (gen == eos_id).any():
+                    gen = gen[: int((gen == eos_id).nonzero()[0]) + 1]
+                expected = sequence_logprob(model, inputs, gen)
+                assert abs(lp - expected) < 1e-5
+
+
+def test_train_encode_avoids_duplicate_image_processing(monkeypatch):
+    import torch
+
+    from sumproof.receipts import vlm
+    from sumproof.receipts.train_qlora import encode
+
+    class FakeTokenizer:
+        eos_token_id = 99
+
+        def decode(self, ids):
+            return "<eos>"
+
+        def encode(self, text, add_special_tokens=False):
+            return [ord(c) for c in text]
+
+    class FakeProcessor:
+        def __init__(self):
+            self.tokenizer = FakeTokenizer()
+            self.calls = 0
+
+        def __call__(self, text, images, return_tensors="pt"):
+            self.calls += 1
+            ids = [ord(c) for c in text[0]]
+            return {"input_ids": torch.tensor([ids])}
+
+    monkeypatch.setattr(vlm, "prompt_text", lambda proc: "PROMPT\n")
+    proc = FakeProcessor()
+    enc, answer_ids = encode(proc, image="fake_img", answer='{"total":"10"}')
+    assert proc.calls == 1
+    assert answer_ids.tolist() == proc.tokenizer.encode('{"total":"10"}<eos>')
+    assert enc["input_ids"].shape[1] == len("PROMPT\n") + len(answer_ids)

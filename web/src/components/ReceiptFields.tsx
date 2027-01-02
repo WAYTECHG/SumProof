@@ -1,6 +1,7 @@
 "use client";
 
 import { Check as CheckIcon, Plus, Trash2, X } from "lucide-react";
+import { useRef } from "react";
 import {
   amountsEqual,
   describe,
@@ -31,8 +32,46 @@ const ITEM_COLS: { key: keyof Item; label: string; numeric: boolean }[] = [
 ];
 
 export function cloneReceipt(receipt: Receipt | null | undefined): Receipt {
-  const fallback: Receipt = { items: [] };
-  return JSON.parse(JSON.stringify(receipt ?? fallback)) as Receipt;
+  if (!receipt) {
+    return { items: [] };
+  }
+  const copy: Receipt = {
+    items: (receipt.items ?? []).map((item) => ({ ...item })),
+  };
+  for (const field of SUMMARY_FIELDS) {
+    if (receipt[field] !== undefined) {
+      copy[field] = receipt[field];
+    }
+  }
+  return copy;
+}
+
+export function receiptsEqual(a: Receipt | null | undefined, b: Receipt | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  for (const field of SUMMARY_FIELDS) {
+    if ((a[field] ?? "") !== (b[field] ?? "")) {
+      return false;
+    }
+  }
+  const aItems = a.items ?? [];
+  const bItems = b.items ?? [];
+  if (aItems.length !== bItems.length) {
+    return false;
+  }
+  for (let i = 0; i < aItems.length; i++) {
+    const ai = aItems[i];
+    const bi = bItems[i];
+    if (
+      (ai.name ?? "") !== (bi.name ?? "") ||
+      (ai.qty ?? "") !== (bi.qty ?? "") ||
+      (ai.unit_price ?? "") !== (bi.unit_price ?? "") ||
+      (ai.amount ?? "") !== (bi.amount ?? "")
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function ReceiptFields({
@@ -43,6 +82,15 @@ export function ReceiptFields({
   update: (fn: (r: Receipt) => void) => void;
 }) {
   const items = value.items ?? [];
+  const nextKeyRef = useRef(1);
+  const rowKeysRef = useRef<number[]>([]);
+
+  while (rowKeysRef.current.length < items.length) {
+    rowKeysRef.current.push(nextKeyRef.current++);
+  }
+  if (rowKeysRef.current.length > items.length) {
+    rowKeysRef.current.length = items.length;
+  }
 
   const handleItemChange = (index: number, key: keyof Item, nextValue: string) => {
     update((draft) => {
@@ -57,12 +105,14 @@ export function ReceiptFields({
   };
 
   const handleRemoveItem = (index: number) => {
+    rowKeysRef.current.splice(index, 1);
     update((draft) => {
       draft.items?.splice(index, 1);
     });
   };
 
   const handleAddItem = () => {
+    rowKeysRef.current.push(nextKeyRef.current++);
     update((draft) => {
       if (!draft.items) {
         draft.items = [];
@@ -109,7 +159,7 @@ export function ReceiptFields({
           </thead>
           <tbody>
             {items.map((item, rowIndex) => (
-              <tr key={rowIndex} className="border-b border-line last:border-0">
+              <tr key={rowKeysRef.current[rowIndex]} className="border-b border-line last:border-0">
                 {ITEM_COLS.map((col) => {
                   const cellValue = item[col.key] ?? "";
                   return (
